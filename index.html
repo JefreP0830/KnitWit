@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>KnitWit · Turn an idea into a knitting pattern</title>
+  <meta name="description" content="Describe a knitting idea, answer a few questions, and get a pattern with yarn amounts you can save.">
+  <meta name="theme-color" content="#6D28D9">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%236D28D9'/%3E%3Cpath d='M6 12c6 3 14 3 20 0M5 18c7 4 15 4 22 0M12 4c-3 7-3 17 0 24M20 4c3 7 3 17 0 24' stroke='%23fff' stroke-width='1.6' fill='none'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Lexend:wght@500;600;700&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#create" aria-label="KnitWit home">
+      <svg viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="13" fill="currentColor"/><path d="M6 12c6 3 14 3 20 0M5 18c7 4 15 4 22 0M12 4c-3 7-3 17 0 24M20 4c3 7 3 17 0 24" stroke="#fff" stroke-width="1.6" fill="none"/></svg>
+      <span>KnitWit</span>
+    </a>
+    <button class="unit-toggle" id="unitToggle" type="button" aria-label="Switch units">in</button>
+  </header>
+
+  <nav class="tabs" role="tablist">
+    <a href="#create" role="tab" data-tab="create">Create</a>
+    <a href="#calc" role="tab" data-tab="calc">Yarn calculator</a>
+    <a href="#saved" role="tab" data-tab="saved">My patterns <span class="count" id="savedCount"></span></a>
+  </nav>
+
+  <main>
+    <!-- CREATE -->
+    <section id="view-create" class="view" hidden>
+      <div class="chat" id="chat" aria-live="polite"></div>
+      <div id="patternOut"></div>
+      <div class="composer" id="composer">
+        <div class="attach-preview" id="attachPreview" hidden></div>
+        <div class="composer-row">
+          <button class="icon-btn" id="linkBtn" type="button" title="Paste a link" aria-label="Add a web link">
+            <svg viewBox="0 0 24 24"><path d="M10 14a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1M14 10a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+          </button>
+          <label class="icon-btn" title="Add a photo" aria-label="Add a photo">
+            <svg viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="15" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12.5" r="3.5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M8 5l1.5-2h5L16 5" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+            <input type="file" id="photoInput" accept="image/*" hidden>
+          </label>
+          <textarea id="msg" rows="1" placeholder="Describe your idea…"></textarea>
+          <button class="send" id="sendBtn" type="button" aria-label="Send">
+            <svg viewBox="0 0 24 24"><path d="M4 12l16-8-6 16-2-6-8-2z" fill="currentColor"/></svg>
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- CALCULATOR -->
+    <section id="view-calc" class="view" hidden>
+      <div class="card">
+        <h1>Yarn calculator</h1>
+        <p class="muted">Enter your gauge and the size of the piece. KnitWit works out stitch spacing, how many stitches to cast on, and how much yarn to buy.</p>
+        <form id="calcForm" class="grid" autocomplete="off">
+          <label class="full">Yarn weight
+            <select name="weight" id="cWeight"></select>
+          </label>
+          <label>Stitches per <span class="u4">4 in</span>
+            <input name="sts" type="number" inputmode="decimal" min="1" step="0.5" required>
+          </label>
+          <label>Rows per <span class="u4">4 in</span>
+            <input name="rows" type="number" inputmode="decimal" min="1" step="0.5" required>
+          </label>
+          <label class="full">Stitch pattern
+            <select name="stitch" id="cStitch"></select>
+          </label>
+          <label>Width (<span class="u">in</span>)
+            <input name="width" type="number" inputmode="decimal" min="0.5" step="0.5" value="8">
+          </label>
+          <label>Length (<span class="u">in</span>)
+            <input name="height" type="number" inputmode="decimal" min="0.5" step="0.5" value="60">
+          </label>
+          <label class="full">Amount per ball or skein, from the label (<span class="uy">yd</span>)
+            <input name="skeinYds" type="number" inputmode="decimal" min="1" step="1" placeholder="e.g. 200">
+          </label>
+          <details class="full">
+            <summary>More accurate: measure your swatch</summary>
+            <p class="muted small">Knit a swatch, then unravel it (or weigh it) and measure the yarn it used. KnitWit scales that up instead of estimating.</p>
+            <div class="grid">
+              <label>Swatch width (<span class="u">in</span>)<input name="swW" type="number" inputmode="decimal" min="0" step="0.5"></label>
+              <label>Swatch height (<span class="u">in</span>)<input name="swH" type="number" inputmode="decimal" min="0" step="0.5"></label>
+              <label class="full">Yarn used (<span class="uy">yd</span>)<input name="swY" type="number" inputmode="decimal" min="0" step="0.5"></label>
+            </div>
+          </details>
+        </form>
+      </div>
+      <div class="card result" id="calcOut"></div>
+    </section>
+
+    <!-- SAVED -->
+    <section id="view-saved" class="view" hidden>
+      <div class="card">
+        <h1>My patterns</h1>
+        <p class="muted small">Saved in this browser only. Clearing site data removes them; use Export to keep a backup.</p>
+        <div id="savedList"></div>
+        <div class="row-actions">
+          <button class="btn ghost" id="exportBtn" type="button">Export all</button>
+          <label class="btn ghost">Import<input type="file" id="importInput" accept="application/json" hidden></label>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="foot">
+    Sizes and yarn amounts are estimates. Always knit a gauge swatch. Standards: <a href="https://www.craftyarncouncil.com/standards" target="_blank" rel="noopener">Craft Yarn Council</a>.
+  </footer>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+
+  <script src="js/knit.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>

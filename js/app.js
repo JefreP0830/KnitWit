@@ -1,0 +1,517 @@
+/* KnitWit UI. Vanilla JS, no build step. Data stays in this browser (localStorage). */
+(function () {
+  'use strict';
+  const K = window.KnitWit;
+  const $ = (s, el = document) => el.querySelector(s);
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const STORE = 'knitwit.patterns.v1';
+  const PREF = 'knitwit.prefs.v1';
+
+  const prefs = Object.assign({ unit: 'in' }, safeJSON(localStorage.getItem(PREF)) || {});
+  function safeJSON(s) { try { return JSON.parse(s); } catch (e) { return null; } }
+  const toIn = (v) => (prefs.unit === 'cm' ? v / 2.54 : v);
+  const fromIn = (v) => (prefs.unit === 'cm' ? Math.round(v * 2.54 * 10) / 10 : Math.round(v * 10) / 10);
+
+  // ---------- Toast ----------
+  let toastT;
+  function toast(msg) {
+    const t = $('#toast'); t.textContent = msg; t.hidden = false;
+    clearTimeout(toastT); toastT = setTimeout(() => (t.hidden = true), 2200);
+  }
+
+  // ---------- Storage ----------
+  const loadAll = () => safeJSON(localStorage.getItem(STORE)) || [];
+  function saveAll(list) {
+    try { localStorage.setItem(STORE, JSON.stringify(list)); return true; }
+    catch (e) { toast('Browser storage is full. Delete or export some patterns.'); return false; }
+  }
+  function updateCount() { const n = loadAll().length; $('#savedCount').textContent = n ? n : ''; }
+
+  // ---------- Tabs ----------
+  function route() {
+    const tab = (location.hash.replace('#', '') || 'create').split('/')[0];
+    const valid = ['create', 'calc', 'saved'].includes(tab) ? tab : 'create';
+    document.querySelectorAll('.view').forEach((v) => (v.hidden = v.id !== 'view-' + valid));
+    document.querySelectorAll('.tabs a').forEach((a) => a.setAttribute('aria-selected', a.dataset.tab === valid));
+    if (valid === 'saved') renderSaved();
+    if (valid === 'calc') calcRender();
+  }
+  window.addEventListener('hashchange', route);
+
+  // ---------- Units ----------
+  function applyUnits() {
+    $('#unitToggle').textContent = prefs.unit;
+    document.querySelectorAll('.u').forEach((e) => (e.textContent = prefs.unit));
+    document.querySelectorAll('.u4').forEach((e) => (e.textContent = prefs.unit === 'cm' ? '10 cm' : '4 in'));
+    document.querySelectorAll('.uy').forEach((e) => (e.textContent = prefs.unit === 'cm' ? 'm' : 'yd'));
+  }
+  $('#unitToggle').addEventListener('click', () => {
+    const f = $('#calcForm');
+    const conv = (name) => { const el = f.elements[name]; if (el.value) el.value = prefs.unit === 'in' ? Math.round(el.value * 2.54 * 10) / 10 : Math.round(el.value / 2.54 * 10) / 10; };
+    ['width', 'height', 'swW', 'swH'].forEach(conv);
+    ['swY', 'skeinYds'].forEach((nm) => { const y = f.elements[nm]; if (y.value) y.value = prefs.unit === 'in' ? Math.round(y.value * 0.9144 * 10) / 10 : Math.round(y.value / 0.9144 * 10) / 10; });
+    prefs.unit = prefs.unit === 'in' ? 'cm' : 'in';
+    localStorage.setItem(PREF, JSON.stringify(prefs));
+    applyUnits(); calcRender();
+    toast(prefs.unit === 'cm' ? 'Using centimetres' : 'Using inches');
+  });
+
+  // =====================================================================
+  // CREATE: chat + guided questions
+  // =====================================================================
+  const chat = $('#chat');
+  let S; // session
+  function freshSession() {
+    return { spec: {}, asked: new Set(), askAll: false, photo: null, palette: [], link: null, pending: null, savedId: null, progress: {}, name: '' };
+  }
+
+  function bubble(who, html) {
+    const d = document.createElement('div');
+    d.className = 'bubble ' + who; d.innerHTML = html; chat.appendChild(d);
+    requestAnimationFrame(() => d.scrollIntoView({ behavior: 'smooth', block: 'end' }));
+    return d;
+  }
+  const bot = (html) => bubble('bot', html);
+  const me = (html) => bubble('me', html);
+
+  function chips(container, options, onPick) {
+    const wrap = document.createElement('div'); wrap.className = 'chips';
+    options.forEach((o) => {
+      const b = document.createElement('button'); b.type = 'button';
+      b.className = 'chip' + (o.primary ? ' primary' : '');
+      b.innerHTML = esc(o.label) + (o.sub ? `<small>${esc(o.sub)}</small>` : '');
+      b.addEventListener('click', () => { if (wrap.dataset.used) return; wrap.dataset.used = '1'; wrap.querySelectorAll('.chip').forEach((c) => (c.disabled = true)); onPick(o); });
+      wrap.appendChild(b);
+    });
+    container.appendChild(wrap);
+    return wrap;
+  }
+
+  function greet() {
+    chat.innerHTML = ''; $('#patternOut').innerHTML = '';
+    S = freshSession();
+    const b = bot(`<p><b>Hi! What would you like to knit?</b></p><p>Describe your idea below, paste a link to something you like, or add a photo. I’ll ask a few questions and write the pattern.</p>`);
+    chips(b, [
+      { label: 'A chunky purple ribbed hat', ex: 'A chunky purple ribbed hat' },
+      { label: 'Baby blanket in DK cotton', ex: 'Baby blanket in DK cotton' },
+      { label: 'Show me what I can make', ex: '' },
+    ], (o) => { if (o.ex) handleInput(o.ex, null, null); else { me('Show me what I can make'); nextQuestion(); } });
+  }
+
+  // ---- Parsing user input ----
+  function mergeParsed(p) {
+    const s = S.spec;
+    if (p.type && !s.type) s.type = p.type;
+    if (p.weight != null && s.weight == null) s.weight = p.weight;
+    if (p.stitch && !s.stitch && (p.type || s.type) !== 'sweater') s.stitch = p.stitch;
+    if (p.colors && p.colors.length) s.colors = [...new Set([...(s.colors || []), ...p.colors])];
+    if (p.fiber && !s.fiber) s.fiber = p.fiber;
+    if (p.slouch) s.slouch = true;
+    if (p.sizeHint && !s.size) {
+      const t = s.type;
+      if (t === 'hat') s.size = p.sizeHint;
+      else if (t === 'blanket' && p.sizeHint === 'baby') s.size = 'stroller';
+      else if (t === 'scarf' && p.sizeHint === 'child') s.size = 'child';
+    }
+    if (p.cardiganAsked) S.cardigan = true;
+  }
+
+  function handleInput(text, link, photo) {
+    text = (text || '').trim();
+    let html = '';
+    if (photo) html += `<img class="thumb" src="${photo.thumb}" alt="Your photo">`;
+    if (link) html += `<p><a href="${esc(link)}" target="_blank" rel="noopener">${esc(link)}</a></p>`;
+    if (text) html += `<p>${esc(text)}</p>`;
+    if (!html) return;
+    me(html);
+
+    // If a question is waiting and the user typed a number/answer, try to use it.
+    const found = [];
+    if (text) {
+      S.spec.idea = S.spec.idea ? S.spec.idea + ' · ' + text : text;
+      const p = K.parseIdea(text); mergeParsed(p); found.push(...p.found);
+    }
+    let linkNote = '';
+    if (link) {
+      const lp = K.parseLink(link);
+      if (lp) {
+        S.link = link; S.spec.reference = link; mergeParsed(lp); found.push(...lp.found.filter((f) => !found.includes(f)));
+        linkNote = `<p class="small muted">I can’t open other websites from here, so I read the words in the link itself${lp.found.length ? '' : ' (nothing useful there)'}. I’ve saved the link on your pattern for reference.</p>`;
+      } else linkNote = `<p class="small muted">That doesn’t look like a web address, so I skipped it.</p>`;
+    }
+    let photoNote = '';
+    if (photo) {
+      S.photo = photo.thumb; S.palette = photo.palette;
+      photoNote = `<p>I pulled these colours from your photo:</p><div class="palette">${photo.palette.map((c) => `<span style="background:${c}" title="${c}"></span>`).join('')}</div>
+        <p class="small muted">I can’t recognise what’s in a picture yet, so tell me what it is if I ask.</p>`;
+    }
+    const summary = found.length ? `<p>Got it. I picked up:</p><div class="found">${found.map((f) => `<span class="tag">${esc(f)}</span>`).join('')}</div>` : (text && !link && !photo ? `<p>Thanks! I’ll ask a few questions to fill in the details.</p>` : '');
+    if (summary || linkNote || photoNote) bot(summary + photoNote + linkNote);
+    if (S.pending) S.pending = null;
+    setTimeout(nextQuestion, 250);
+  }
+
+  // ---- Questions ----
+  const W = K.WEIGHTS;
+  const typeOpts = () => Object.entries(K.TYPES).map(([k, t]) => ({ label: t.name, sub: `${K.SKILL[t.skill]} · ${t.blurb}`, value: k }));
+  const sizeSets = { hat: K.HAT_SIZES, scarf: K.SCARF_SIZES, cowl: K.COWL_SIZES, blanket: K.BLANKET_SIZES, shawl: K.SHAWL_SIZES, sweater: K.SWEATER_SIZES };
+  const stitchSets = {
+    washcloth: ['garter', 'seed'], scarf: ['garter', 'seed', 'rib1', 'rib2', 'stockinette'], cowl: ['rib2', 'rib1', 'seed', 'garter', 'stockinette'],
+    hat: ['stockinette', 'rib2', 'rib1', 'seed'], blanket: ['garter', 'seed', 'stockinette', 'rib2'], shawl: ['garter', 'stockinette'],
+  };
+  const stitchSub = { garter: 'Bumpy, squishy, lies flat', seed: 'Pebbly texture, lies flat', rib1: 'Stretchy columns', rib2: 'Stretchy, bold columns', stockinette: 'Smooth V’s (edges get a border)' };
+
+  const customFields = {
+    hat: [['head', 'Head around']], scarf: [['w', 'Width'], ['l', 'Length']], cowl: [['c', 'Around'], ['h', 'Height']],
+    blanket: [['w', 'Width'], ['l', 'Length']], washcloth: [['w', 'Side']], shawl: [['wing', 'Wingspan']], sweater: [['chest', 'Chest (body)']],
+  };
+
+  function questions() {
+    const s = S.spec;
+    const q = [];
+    q.push({ key: 'type', ask: 'What are you making?', opts: typeOpts });
+    if (s.type && s.type !== 'washcloth') q.push({ key: 'size', ask: s.type === 'sweater' ? 'What size? Use the chest measurement of the person who will wear it.' : 'What size?',
+      opts: () => [...Object.entries(sizeSets[s.type]).map(([k, v]) => ({ label: v.label, sub: sizeSub(s.type, v), value: k })), { label: 'Custom measurements', value: '__custom' }] });
+    if (s.type === 'washcloth') q.push({ key: 'size', ask: 'How big?', opts: () => [{ label: 'Washcloth', sub: '8 in / 20 cm square', value: 'std' }, { label: 'Dishcloth', sub: '9 in / 23 cm square', value: 'dish', custom: { w: 9 } }, { label: 'Custom measurements', value: '__custom' }] });
+    if (s.type === 'sweater') {
+      q.push({ key: 'fit', ask: 'How should it fit? (Ease is extra room added to the chest.)', opts: () => Object.entries(K.FITS).map(([k, v]) => ({ label: v.label, value: k })) });
+      q.push({ key: 'length', ask: 'Body length?', opts: () => Object.entries(K.LENGTHS).map(([k, v]) => ({ label: v.label, sub: `${v.under} in / ${K.cm(v.under)} cm from underarm`, value: k })) });
+      q.push({ key: 'sleeve', ask: 'Sleeve length?', opts: () => Object.entries(K.SLEEVES).map(([k, v]) => ({ label: v.label, value: k })) });
+    }
+    q.push({ key: 'weight', ask: 'What yarn weight? It’s the number in the little skein symbol on the label.', opts: () => W.map((w) => ({ label: `${w.id} · ${w.name}`, sub: w.aka, value: w.id })).concat([{ label: 'Not sure', sub: 'Use worsted (4), the most common', value: 4 }]) });
+    if (s.type && stitchSets[s.type]) q.push({ key: 'stitch', ask: s.type === 'hat' ? 'Stitch for the body of the hat? (The brim is always ribbed.)' : 'Which stitch pattern?', opts: () => stitchSets[s.type].map((k) => ({ label: K.STITCHES[k].name, sub: stitchSub[k], value: k })) });
+    q.push({ key: 'gauge', ask: 'Have you knit a gauge swatch with this yarn?', opts: () => { const w = K.weightBy(s.weight ?? 4); return [{ label: 'No, use the standard', sub: `${w.sts} sts × ${w.rows} rows per 4 in / 10 cm`, value: '__std', primary: true }, { label: 'Yes, enter my gauge', value: '__custom' }]; } });
+    q.push({ key: 'skeinYds', ask: 'How much yarn is in one ball? (It’s on the label.) I’ll use it to count balls.', opts: () => { const w = K.weightBy(s.weight ?? 4); return [{ label: `Not sure (use ${w.skein} yd)`, value: w.skein, primary: true }, { label: 'Enter amount', value: '__custom' }]; } });
+    return q;
+  }
+  function sizeSub(type, v) {
+    const u = (x) => `${x} in / ${K.cm(x)} cm`;
+    if (type === 'hat') return `Head ${u(v.head)}`;
+    if (type === 'cowl') return `${u(v.c)} around`;
+    if (type === 'shawl') return `${u(v.wing)} wingspan`;
+    if (type === 'sweater') return '';
+    return `${v.w} × ${v.l} in`;
+  }
+
+  function nextQuestion() {
+    const qs = questions();
+    const q = qs.find((x) => S.askAll ? !S.asked.has(x.key) : (S.spec[x.key] == null && !S.asked.has(x.key)));
+    if (!q) return finish();
+    S.pending = q;
+    const b = bot(`<p>${esc(q.ask)}</p>`);
+    const opts = q.opts();
+    chips(b, opts, (o) => answer(q, o, b));
+  }
+
+  function answer(q, o, b) {
+    if (o.value === '__custom') return askCustom(q, b, o);
+    S.asked.add(q.key);
+    me(esc(o.label));
+    if (q.key === 'gauge') { S.spec.gauge = null; }
+    else if (q.key === 'size') { S.spec.size = o.value; S.spec.custom = o.custom || null; }
+    else if (q.key === 'type') { if (S.spec.type !== o.value) { S.spec.size = undefined; S.spec.custom = null; if (o.value !== 'hat' && !stitchSets[o.value]?.includes(S.spec.stitch)) S.spec.stitch = undefined; } S.spec.type = o.value; }
+    else S.spec[q.key] = o.value;
+    if (q.key === 'type' && o.value === 'sweater' && S.cardigan) bot('<p>Heads up: v1 makes pullovers only. A cardigan version is on the list. I’ll write a pullover for now.</p>');
+    S.pending = null;
+    setTimeout(nextQuestion, 200);
+  }
+
+  function askCustom(q, b, o) {
+    const form = document.createElement('form'); form.className = 'inline-form';
+    let fields;
+    if (q.key === 'size') fields = customFields[S.spec.type].map(([k, l]) => [k, `${l} (${prefs.unit})`]);
+    else if (q.key === 'gauge') fields = [['sts', `Stitches per ${prefs.unit === 'cm' ? '10 cm' : '4 in'}`], ['rows', `Rows per ${prefs.unit === 'cm' ? '10 cm' : '4 in'}`]];
+    else fields = [['yds', prefs.unit === 'cm' ? 'Metres per ball' : 'Yards per ball']];
+    form.innerHTML = fields.map(([k, l]) => `<label>${esc(l)}<input name="${k}" type="number" inputmode="decimal" step="0.1" min="0.1" required></label>`).join('') + '<button class="chip primary" type="submit">OK</button>';
+    b.appendChild(form);
+    form.elements[0].focus();
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const v = Object.fromEntries(fields.map(([k]) => [k, parseFloat(form.elements[k].value)]));
+      form.querySelectorAll('input,button').forEach((x) => (x.disabled = true));
+      S.asked.add(q.key);
+      if (q.key === 'size') {
+        const c = {}; Object.entries(v).forEach(([k, x]) => (c[k] = toIn(x)));
+        if (S.spec.type === 'hat') c.height = Math.min(10, Math.max(6, c.head * 0.4));
+        S.spec.size = '__custom'; S.spec.custom = c;
+        me(fields.map(([k, l]) => `${esc(l.split(' (')[0])}: ${v[k]} ${prefs.unit}`).join('<br>'));
+      } else if (q.key === 'gauge') {
+        S.spec.gauge = { sts: v.sts, rows: v.rows };
+        me(`${v.sts} sts × ${v.rows} rows per ${prefs.unit === 'cm' ? '10 cm' : '4 in'}`);
+      } else {
+        S.spec.skeinYds = prefs.unit === 'cm' ? Math.round(v.yds / 0.9144) : v.yds;
+        me(`${v.yds} ${prefs.unit === 'cm' ? 'm' : 'yd'} per ball`);
+      }
+      S.pending = null; setTimeout(nextQuestion, 200);
+    });
+  }
+
+  function finish() {
+    S.askAll = false;
+    if (S.spec.weight == null) S.spec.weight = 4;
+    bot('<p><b>Your pattern is ready.</b> Give it a name and tap Save to keep it. Tick steps off as you knit.</p>');
+    renderPattern($('#patternOut'), S);
+  }
+
+  // ---- Composer ----
+  const msg = $('#msg');
+  let draftLink = null, draftPhoto = null;
+  function autoGrow() { msg.style.height = 'auto'; msg.style.height = Math.min(140, msg.scrollHeight) + 'px'; }
+  msg.addEventListener('input', autoGrow);
+  msg.addEventListener('keydown', (e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); send(); } });
+  $('#sendBtn').addEventListener('click', send);
+  function send() {
+    let text = msg.value.trim();
+    // A bare URL typed in the box counts as a link.
+    const m = text.match(/https?:\/\/\S+/);
+    if (m && !draftLink) { draftLink = m[0]; text = text.replace(m[0], '').trim(); }
+    if (!text && !draftLink && !draftPhoto) { msg.focus(); return; }
+    if (!S || $('#patternOut').innerHTML) { // start a new idea after a finished pattern
+      if ($('#patternOut').innerHTML) { const keep = { text, draftLink, draftPhoto }; greet(); text = keep.text; draftLink = keep.draftLink; draftPhoto = keep.draftPhoto; }
+    }
+    handleInput(text, draftLink, draftPhoto);
+    msg.value = ''; msg.placeholder = 'Describe your idea…'; autoGrow(); draftLink = null; draftPhoto = null; renderAttach();
+  }
+  $('#linkBtn').addEventListener('click', () => {
+    // No pop-up: put https:// in the box; send() picks up any URL typed there.
+    if (!/https?:\/\//.test(msg.value)) msg.value = (msg.value ? msg.value.trim() + ' ' : '') + 'https://';
+    msg.placeholder = 'Paste a link…';
+    msg.focus(); msg.setSelectionRange(msg.value.length, msg.value.length); autoGrow();
+  });
+  $('#photoInput').addEventListener('change', async (e) => {
+    const f = e.target.files[0]; e.target.value = '';
+    if (!f) return;
+    try { draftPhoto = await readPhoto(f); renderAttach(); msg.focus(); }
+    catch (err) { toast('Couldn’t read that image.'); }
+  });
+  function renderAttach() {
+    const el = $('#attachPreview');
+    if (!draftLink && !draftPhoto) { el.hidden = true; el.innerHTML = ''; return; }
+    el.hidden = false;
+    el.innerHTML = (draftPhoto ? `<img src="${draftPhoto.thumb}" alt="">` : '') + `<span>${draftPhoto ? 'Photo added' : ''}${draftPhoto && draftLink ? ' · ' : ''}${draftLink ? esc(draftLink) : ''}</span><button type="button" aria-label="Remove">×</button>`;
+    el.querySelector('button').onclick = () => { draftLink = null; draftPhoto = null; renderAttach(); };
+    if (!msg.value) msg.placeholder = 'Add a few words (optional)';
+  }
+
+  // Photo: small thumbnail + dominant colours, all in the browser. Nothing is uploaded.
+  function readPhoto(file) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const url = URL.createObjectURL(file);
+      img.onload = () => {
+        const max = 240, r = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas'); c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
+        const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, c.width, c.height);
+        const thumb = c.toDataURL('image/jpeg', 0.72);
+        const s = document.createElement('canvas'); s.width = 48; s.height = 48;
+        const sx = s.getContext('2d'); sx.drawImage(img, 0, 0, 48, 48);
+        const d = sx.getImageData(0, 0, 48, 48).data;
+        const buckets = new Map();
+        for (let i = 0; i < d.length; i += 4) {
+          const key = ((d[i] >> 4) << 8) | ((d[i + 1] >> 4) << 4) | (d[i + 2] >> 4);
+          const b = buckets.get(key) || { n: 0, r: 0, g: 0, b: 0 }; b.n++; b.r += d[i]; b.g += d[i + 1]; b.b += d[i + 2]; buckets.set(key, b);
+        }
+        const sorted = [...buckets.values()].sort((a, b) => b.n - a.n).map((b) => [b.r / b.n, b.g / b.n, b.b / b.n]);
+        const picks = [];
+        for (const c1 of sorted) { if (picks.every((p) => Math.hypot(p[0] - c1[0], p[1] - c1[1], p[2] - c1[2]) > 60)) picks.push(c1); if (picks.length === 5) break; }
+        const hex = picks.map((p) => '#' + p.map((x) => Math.round(x).toString(16).padStart(2, '0')).join(''));
+        URL.revokeObjectURL(url);
+        resolve({ thumb, palette: hex });
+      };
+      img.onerror = reject; img.src = url;
+    });
+  }
+
+  // =====================================================================
+  // Pattern view
+  // =====================================================================
+  const titleCase = (s) => s.replace(/\b\w/g, (c) => c.toUpperCase());
+  function defaultName(p) {
+    const col = (p.colors || []).find((c) => !['striped', 'stripes', 'rainbow'].includes(c));
+    return titleCase([col, p.stitchName && p.type !== 'sweater' ? p.stitchName.replace(/ \(.*\)/, '') : '', p.typeName].filter(Boolean).join(' '));
+  }
+
+  function renderPattern(host, sess) {
+    const p = K.generate(sess.spec);
+    const name = sess.name || defaultName(p);
+    const metric = prefs.unit === 'cm';
+    const yarnLine = metric ? `${p.yarn.meters} m (${p.yarn.yards} yd)` : `${p.yarn.yards} yd (${p.yarn.meters} m)`;
+    const notions = ['Stitch markers', 'Tapestry needle for weaving in ends', ...(p.type === 'sweater' ? ['Waste yarn for holding stitches', '16 in (40 cm) and 32 in (80 cm) circular needles plus DPNs or a long circular for magic loop'] : []),
+      ...(p.type === 'hat' ? ['16 in (40 cm) circular needle and double-pointed needles (or magic loop)'] : [])];
+    let n = 0;
+    const sections = p.sections.map((sec) => `<h3>${esc(sec.h)}</h3><ul class="steps">${sec.steps.map((st) => {
+      const id = 's' + (n++); const done = sess.progress[id];
+      const sub = /^\s{2}/.test(st);
+      return `<li class="${sub ? 'sub' : ''}${done ? ' done' : ''}"><input type="checkbox" data-step="${id}" ${done ? 'checked' : ''} aria-label="Mark step done"><span>${esc(st.trim())}</span></li>`;
+    }).join('')}</ul>`).join('');
+
+    host.innerHTML = `<article class="card pattern">
+      <div class="title-row"><input id="pName" value="${esc(name)}" aria-label="Pattern name" maxlength="80"></div>
+      <div class="meta"><span class="tag">${esc(p.typeName)}</span><span class="tag">Skill: ${esc(p.skill)}</span><span class="tag">${esc(p.weight.name)} yarn</span>${p.stitchName ? `<span class="tag">${esc(p.stitchName)}</span>` : ''}${p.fiber ? `<span class="tag">${esc(p.fiber)}</span>` : ''}</div>
+      ${p.idea ? `<p class="muted">“${esc(p.idea)}”</p>` : ''}
+      ${sess.photo || sess.palette.length ? `<div style="display:flex;gap:12px;align-items:center;margin-bottom:12px">${sess.photo ? `<img src="${sess.photo}" alt="Reference photo" style="width:84px;height:84px;object-fit:cover;border-radius:12px">` : ''}${sess.palette.length ? `<div><div class="small muted">Colours from your photo</div><div class="palette">${sess.palette.map((c) => `<span style="background:${c}" title="${c}"></span>`).join('')}</div></div>` : ''}</div>` : ''}
+      ${p.reference ? `<p class="small">Reference: <a href="${esc(p.reference)}" target="_blank" rel="noopener">${esc(p.reference)}</a></p>` : ''}
+      <div class="facts">
+        <dl>
+          <dt>Finished size</dt><dd>${esc(p.finished)}</dd>
+          <dt>Yarn</dt><dd><b>${yarnLine}</b> of ${esc(p.yarnLine)}${p.colors.length ? ` in ${esc(p.colors.join(', '))}` : ''}. About <b>${p.yarn.skeins} ball${p.yarn.skeins > 1 ? 's' : ''}</b> of ${p.yarn.skeinYds} yd. Includes about 12% extra.</dd>
+          <dt>Needles</dt><dd>${esc(p.needles)}</dd>
+          <dt>Gauge</dt><dd>${esc(p.gauge)}</dd>
+          <dt>Notions</dt><dd>${notions.map(esc).join('; ')}</dd>
+        </dl>
+        <div class="schematic" aria-label="Schematic drawing">${schematic(p.schematic)}</div>
+      </div>
+      ${sections}
+      ${p.notes.length ? `<h3>Notes</h3><ul class="notes">${p.notes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
+      <h3>Abbreviations</h3>
+      <ul class="abbr">${p.abbreviations.map((a) => `<li><b>${esc(a.k)}</b> ${esc(a.v)}</li>`).join('')}</ul>
+      <div class="row-actions no-print">
+        <button class="btn" id="pSave" type="button">${sess.savedId ? 'Save changes' : 'Save pattern'}</button>
+        <button class="btn ghost" id="pPrint" type="button">Print / PDF</button>
+        <button class="btn ghost" id="pEdit" type="button">Change answers</button>
+        <button class="btn ghost" id="pNew" type="button">New pattern</button>
+      </div>
+    </article>`;
+    host.scrollIntoView({ behavior: 'smooth', block: 'start' });
+
+    host.querySelectorAll('[data-step]').forEach((cb) => cb.addEventListener('change', () => {
+      sess.progress[cb.dataset.step] = cb.checked; cb.closest('li').classList.toggle('done', cb.checked);
+      if (sess.savedId) persist(sess, true);
+    }));
+    $('#pName').addEventListener('input', (e) => (sess.name = e.target.value));
+    $('#pSave').onclick = () => { sess.name = $('#pName').value.trim() || defaultName(p); persist(sess); $('#pSave').textContent = 'Saved ✓'; };
+    $('#pPrint').onclick = () => window.print();
+    $('#pNew').onclick = () => { location.hash = '#create'; greet(); window.scrollTo(0, 0); };
+    $('#pEdit').onclick = () => {
+      host.innerHTML = ''; S = sess; S.asked = new Set(); S.askAll = true;
+      bot('<p>Sure. Let’s go through the answers again; pick the same option to keep it.</p>');
+      nextQuestion();
+    };
+  }
+
+  function persist(sess, quiet) {
+    const list = loadAll();
+    const now = new Date().toISOString();
+    const rec = { id: sess.savedId || 'p' + Date.now().toString(36), name: sess.name, spec: sess.spec, photo: sess.photo, palette: sess.palette, progress: sess.progress, updated: now };
+    const i = list.findIndex((x) => x.id === rec.id);
+    if (i >= 0) { rec.created = list[i].created; list[i] = rec; } else { rec.created = now; list.unshift(rec); }
+    if (saveAll(list)) { sess.savedId = rec.id; updateCount(); if (!quiet) toast('Saved to My patterns'); }
+  }
+
+  // ---------- Schematic SVG ----------
+  function schematic(sc) {
+    const lab = (v) => `${Math.round(v * 10) / 10}″ / ${K.cm(v)} cm`;
+    const box = 220, pad = 34;
+    const txt = (x, y, t, a = 'middle', rot) => `<text x="${x}" y="${y}" text-anchor="${a}" font-size="11" fill="#4C1D95" font-family="Atkinson Hyperlegible, sans-serif"${rot ? ` transform="rotate(-90 ${x} ${y})"` : ''}>${t}</text>`;
+    const fill = 'fill="#fff" stroke="#6D28D9" stroke-width="2"';
+    if (sc.kind === 'rect' || sc.kind === 'tube') {
+      const s = (box - pad) / Math.max(sc.w, sc.h); const w = sc.w * s, h = sc.h * s;
+      const x = pad + (box - pad - w) / 2, y = 10 + (box - pad - h) / 2;
+      let inner = sc.border ? `<rect x="${x + sc.border * s}" y="${y + sc.border * s}" width="${w - 2 * sc.border * s}" height="${h - 2 * sc.border * s}" fill="none" stroke="#D9CCF3" stroke-dasharray="4 3"/>` : '';
+      if (sc.kind === 'tube') inner += `<ellipse cx="${x + w / 2}" cy="${y}" rx="${w / 2}" ry="${Math.min(10, h / 6)}" fill="#EFE8FB" stroke="#6D28D9" stroke-width="2"/>`;
+      return `<svg viewBox="0 0 ${box + 10} ${box + 10}"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" ${fill}/>${inner}
+        ${txt(x + w / 2, y + h + 18, (sc.kind === 'tube' ? 'around ' : '') + lab(sc.w))}${txt(x - 10, y + h / 2, lab(sc.h), 'middle', true)}</svg>`;
+    }
+    if (sc.kind === 'hat') {
+      const s = (box - pad) / Math.max(sc.w / 2, sc.h); const w = (sc.w / 2) * s, h = sc.h * s;
+      const x = pad + (box - pad - w) / 2, y = 10 + (box - pad - h) / 2, br = sc.brim * s;
+      return `<svg viewBox="0 0 ${box + 10} ${box + 10}"><path d="M${x} ${y + h} V${y + h * 0.35} Q${x} ${y} ${x + w / 2} ${y} Q${x + w} ${y} ${x + w} ${y + h * 0.35} V${y + h} Z" ${fill}/>
+        <rect x="${x}" y="${y + h - br}" width="${w}" height="${br}" fill="#EFE8FB" stroke="#6D28D9" stroke-width="2"/>
+        ${txt(x + w / 2, y + h + 18, 'around ' + lab(sc.w))}${txt(x - 10, y + h / 2, lab(sc.h), 'middle', true)}</svg>`;
+    }
+    if (sc.kind === 'triangle') {
+      const s = (box - 10) / sc.w; const w = sc.w * s, h = sc.h * s; const x = 10, y = 20;
+      return `<svg viewBox="0 0 ${box + 10} ${h + 60}"><path d="M${x} ${y} H${x + w} L${x + w / 2} ${y + h} Z" ${fill}/>
+        <line x1="${x + w / 2}" y1="${y}" x2="${x + w / 2}" y2="${y + h}" stroke="#D9CCF3" stroke-dasharray="4 3"/>
+        ${txt(x + w / 2, y - 6, 'wingspan ' + lab(sc.w))}${txt(x + w / 2 + 6, y + h / 2, lab(sc.h), 'start')}</svg>`;
+    }
+    if (sc.kind === 'sweater') {
+      const total = sc.h + sc.yoke; const s = 150 / Math.max(sc.w / 2 + sc.sleeve, total);
+      const bw = (sc.w / 2) * s, bh = sc.h * s, yk = sc.yoke * s, sl = sc.sleeve * s;
+      const cx = 115, top = 14, ny = top + yk; const neck = bw * 0.35;
+      const path = `M${cx - neck} ${top} L${cx - bw / 2 - sl * 0.75} ${ny + sl * 0.55} L${cx - bw / 2 - sl * 0.75 + 16} ${ny + sl * 0.55 + 14} L${cx - bw / 2} ${ny + 6}
+        V${ny + bh} H${cx + bw / 2} V${ny + 6} L${cx + bw / 2 + sl * 0.75 - 16} ${ny + sl * 0.55 + 14} L${cx + bw / 2 + sl * 0.75} ${ny + sl * 0.55} L${cx + neck} ${top} Q${cx} ${top + 14} ${cx - neck} ${top} Z`;
+      return `<svg viewBox="0 0 230 ${ny + bh + 44}"><path d="${path}" ${fill} stroke-linejoin="round"/>
+        <line x1="${cx - neck}" y1="${top}" x2="${cx - bw / 2}" y2="${ny + 6}" stroke="#D9CCF3" stroke-dasharray="4 3"/><line x1="${cx + neck}" y1="${top}" x2="${cx + bw / 2}" y2="${ny + 6}" stroke="#D9CCF3" stroke-dasharray="4 3"/>
+        ${txt(cx, ny + bh + 18, 'chest ' + lab(sc.w))}${txt(cx, ny + bh + 34, 'underarm to hem ' + lab(sc.h))}</svg>`;
+    }
+    return '';
+  }
+
+  // =====================================================================
+  // Saved patterns
+  // =====================================================================
+  function renderSaved() {
+    const list = loadAll(); const host = $('#savedList');
+    if (!list.length) { host.innerHTML = `<div class="empty">No saved patterns yet.<br><a href="#create">Create your first one</a></div>`; return; }
+    host.innerHTML = list.map((r) => {
+      let p; try { p = K.generate(r.spec); } catch (e) { p = { typeName: '?', weight: { name: '' } }; }
+      const steps = Object.values(r.progress || {}).filter(Boolean).length;
+      const bg = r.photo ? `background-image:url(${r.photo})` : (r.palette && r.palette[0] ? `background:${r.palette[0]}` : '');
+      return `<div class="saved-item"><div class="sw" style="${bg}"></div><div class="info"><b>${esc(r.name)}</b><span class="small muted">${esc(p.typeName)} · ${esc(p.weight.name)} · ${new Date(r.updated).toLocaleDateString()}${steps ? ` · ${steps} step${steps > 1 ? 's' : ''} done` : ''}</span></div>
+        <button class="btn ghost" data-open="${r.id}" type="button">Open</button><button class="btn danger" data-del="${r.id}" type="button" aria-label="Delete ${esc(r.name)}">Delete</button></div>`;
+    }).join('');
+    host.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => openSaved(b.dataset.open)));
+    host.querySelectorAll('[data-del]').forEach((b) => (b.onclick = () => {
+      if (b.dataset.confirm) { saveAll(loadAll().filter((x) => x.id !== b.dataset.del)); updateCount(); renderSaved(); toast('Deleted'); }
+      else { b.dataset.confirm = '1'; b.textContent = 'Tap again to delete'; setTimeout(() => { if (b.isConnected) { delete b.dataset.confirm; b.textContent = 'Delete'; } }, 3000); }
+    }));
+  }
+  function openSaved(id) {
+    const r = loadAll().find((x) => x.id === id); if (!r) return;
+    location.hash = '#create';
+    chat.innerHTML = '';
+    S = Object.assign(freshSession(), { spec: r.spec, photo: r.photo, palette: r.palette || [], savedId: r.id, progress: r.progress || {}, name: r.name });
+    bot(`<p>Here’s <b>${esc(r.name)}</b>. Pick up where you left off.</p>`);
+    renderPattern($('#patternOut'), S);
+  }
+  $('#exportBtn').onclick = () => {
+    const blob = new Blob([JSON.stringify(loadAll(), null, 2)], { type: 'application/json' });
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = 'knitwit-patterns.json'; a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  $('#importInput').onchange = async (e) => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return;
+    const data = safeJSON(await f.text());
+    if (!Array.isArray(data)) return toast('That file isn’t a KnitWit export.');
+    const list = loadAll(); const ids = new Set(list.map((x) => x.id));
+    const add = data.filter((x) => x && x.id && x.spec && !ids.has(x.id));
+    if (saveAll([...add, ...list])) { updateCount(); renderSaved(); toast(`Imported ${add.length} pattern${add.length === 1 ? '' : 's'}`); }
+  };
+
+  // =====================================================================
+  // Calculator
+  // =====================================================================
+  const cf = $('#calcForm');
+  $('#cWeight').innerHTML = K.WEIGHTS.map((w) => `<option value="${w.id}">${w.id} · ${w.name} (${w.aka})</option>`).join('');
+  $('#cStitch').innerHTML = Object.entries(K.STITCHES).map(([k, s]) => `<option value="${k}">${s.name}</option>`).join('');
+  function fillGauge() { const w = K.weightBy(+cf.elements.weight.value); cf.elements.sts.value = w.sts; cf.elements.rows.value = w.rows; cf.elements.skeinYds.placeholder = `e.g. ${w.skein}`; }
+  cf.elements.weight.value = 4; fillGauge();
+  cf.elements.weight.addEventListener('change', () => { fillGauge(); calcRender(); });
+  cf.addEventListener('input', (e) => { if (e.target.name !== 'weight') calcRender(); });
+  cf.addEventListener('submit', (e) => e.preventDefault());
+
+  function calcRender() {
+    const v = (n) => parseFloat(cf.elements[n].value);
+    const sts = v('sts'), rows = v('rows'), W = v('width'), H = v('height');
+    const out = $('#calcOut');
+    if (!(sts > 0 && rows > 0 && W > 0 && H > 0)) { out.innerHTML = '<p class="muted">Fill in gauge, width and length to see results.</p>'; return; }
+    const metric = prefs.unit === 'cm';
+    const sw = { w: toIn(v('swW') || 0), h: toIn(v('swH') || 0), yards: metric ? (v('swY') || 0) / 0.9144 : (v('swY') || 0) };
+    const r = K.calculate({ sts, rows, width: toIn(W), height: toIn(H), stitch: cf.elements.stitch.value, weight: +cf.elements.weight.value, skeinYds: v('skeinYds') ? (metric ? v('skeinYds') / 0.9144 : v('skeinYds')) : 0, swatch: sw });
+    const amt = metric ? `${r.meters} m` : `${r.yards} yd`, alt = metric ? `${r.yards} yd` : `${r.meters} m`;
+    out.innerHTML = `<h2>Results</h2><div class="stats">
+      <div class="stat hero"><b>${amt}</b><span>Yarn to buy (${alt}), incl. 10% extra</span></div>
+      <div class="stat hero"><b>${r.skeins}</b><span>Balls of ${metric ? Math.round(r.skeinYds * 0.9144) + ' m' : r.skeinYds + ' yd'}</span></div>
+      <div class="stat"><b>${r.castOn}</b><span>Stitches to cast on</span></div>
+      <div class="stat"><b>${r.rows}</b><span>Rows to knit</span></div>
+      <div class="stat"><b>${r.spacing.widthMm} × ${r.spacing.heightMm} mm</b><span>Each stitch, wide × tall</span></div>
+      <div class="stat"><b>${metric ? r.perStitchCm + ' cm' : r.perStitchIn + ' in'}</b><span>Yarn per stitch (approx)</span></div>
+      <div class="stat"><b>${r.totalSts.toLocaleString()}</b><span>Total stitches</span></div>
+    </div>
+    <p class="small muted" style="margin-top:12px">${r.method === 'swatch' ? 'Based on the yarn your swatch actually used, so this is the most accurate number.' : 'Estimated from stitch size. Real use varies with tension and fibre by about ±15%. Measure a swatch (above) for a firmer number.'} Row count is for stockinette; garter takes more rows for the same length.</p>`;
+  }
+
+  // ---------- Boot ----------
+  applyUnits(); updateCount(); greet(); route();
+})();
