@@ -121,7 +121,42 @@
     if (p.unsupported) S.unsupported = [...(S.unsupported || []), ...p.unsupported.filter((u) => !(S.unsupported || []).some((x) => x.asked === u.asked))];
   }
 
-  function handleInput(text, link, photo) {
+  // Ask the KnitWit AI server (if configured) to read the idea, link and photo.
+  async function askAI(text, link, photo) {
+    const base = (window.KNITWIT_AI_URL || '').replace(/\/$/, '');
+    if (!base) return null;
+    const body = { text };
+    if (link) body.url = link;
+    if (photo && photo.ai) body.image = { media_type: 'image/jpeg', data: photo.ai };
+    const ctl = new AbortController(); const t = setTimeout(() => ctl.abort(), 45000);
+    try {
+      const r = await fetch(base + '/interpret', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal: ctl.signal });
+      if (!r.ok) return null;
+      return await r.json();
+    } catch (e) { return null; } finally { clearTimeout(t); }
+  }
+  function fromAI(a) {
+    const SW = window.KnitWitSweater;
+    const p = { found: [] };
+    const keys = ['type', 'weight', 'stitch', 'fiber', 'sizeHint', 'neck', 'construction', 'direction', 'cardigan', 'sleeve', 'length', 'skirtLen', 'fingerless'];
+    keys.forEach((k) => { if (a[k] != null && a[k] !== '') p[k] = a[k]; });
+    p.colors = (a.colors || []).map((c) => String(c).toLowerCase()).slice(0, 4);
+    if (p.type) p.found.push(K.TYPES[p.type].name.toLowerCase());
+    if (p.weight != null) p.found.push(`${K.WEIGHTS[p.weight].name.toLowerCase()} yarn`);
+    if (p.stitch) p.found.push(K.STITCHES[p.stitch].name.toLowerCase());
+    if (p.colors.length) p.found.push(p.colors.join(', '));
+    if (p.fiber) p.found.push(p.fiber);
+    if (p.construction) p.found.push(SW.CONSTRUCTIONS[p.construction].label.toLowerCase());
+    if (p.neck) p.found.push(SW.NECKS[p.neck]);
+    if (p.direction) p.found.push(p.direction === 'top' ? 'top-down' : 'bottom-up');
+    if (p.cardigan) p.found.push('cardigan');
+    if (p.sleeve) p.found.push(p.sleeve === 'long' ? 'long sleeves' : p.sleeve === 'short' ? 'short sleeves' : '3/4 sleeves');
+    if (a.gaugeSts > 0) p.gauge = { sts: +a.gaugeSts, rows: +a.gaugeRows || 0 };
+    if (a.notKnitting) p.unsupported = [{ asked: 'crochet', instead: 'a knitted version (KnitWit writes knitting patterns)' }];
+    return p;
+  }
+
+  async function handleInput(text, link, photo) {
     text = (text || '').trim();
     let html = '';
     if (photo) html += `<img class="thumb" src="${photo.thumb}" alt="Your photo">`;
@@ -129,28 +164,34 @@
     if (text) html += `<p>${esc(text)}</p>`;
     if (!html) return;
     me(html);
+    if (text) S.spec.idea = S.spec.idea ? S.spec.idea + ' · ' + text : text;
+    if (photo) { S.photo = photo.thumb; S.palette = photo.palette; }
+    if (link && K.parseLink(link)) { S.link = link; S.spec.reference = link; }
 
-    // If a question is waiting and the user typed a number/answer, try to use it.
     const found = [];
-    if (text) {
-      S.spec.idea = S.spec.idea ? S.spec.idea + ' · ' + text : text;
-      const p = K.parseIdea(text); mergeParsed(p); found.push(...p.found);
+    let linkNote = '', photoNote = '', aiNote = '';
+    const ai = (window.KNITWIT_AI_URL && (link || photo || text.split(/\s+/).length > 3)) ? (() => { const b = bot('<p class="muted">Reading that…</p>'); return askAI(text, link, photo).then((r) => { b.remove(); return r; }); })() : null;
+    const res = ai ? await ai : null;
+    if (res && res.answers) {
+      const p = fromAI(res.answers);
+      if (p.gauge && !S.spec.gauge) S.spec.gauge = p.gauge;
+      mergeParsed(p); found.push(...p.found);
+      if (res.answers.summary) aiNote = `<p>${esc(res.answers.summary)}</p>`;
+      if (link) linkNote = res.linkRead ? '' : `<p class="small muted">That page wouldn’t open for me, so I went by the link’s words. I’ve saved the link on your pattern.</p>`;
+      if (photo) photoNote = `<p>Colours from your photo:</p><div class="palette">${photo.palette.map((c) => `<span style="background:${c}" title="${c}"></span>`).join('')}</div>`;
+    } else {
+      if (text) { const p = K.parseIdea(text); mergeParsed(p); found.push(...p.found); }
+      if (link) {
+        const lp = K.parseLink(link);
+        if (lp) {
+          mergeParsed(lp); found.push(...lp.found.filter((f) => !found.includes(f)));
+          linkNote = `<p class="small muted">${window.KNITWIT_AI_URL ? 'My reader is offline right now, so' : 'I can’t open other websites from here, so'} I read the words in the link itself${lp.found.length ? '' : ' (nothing useful there)'}. I’ve saved the link on your pattern for reference.</p>`;
+        } else linkNote = `<p class="small muted">That doesn’t look like a web address, so I skipped it.</p>`;
+      }
+      if (photo) photoNote = `<p>I pulled these colours from your photo:</p><div class="palette">${photo.palette.map((c) => `<span style="background:${c}" title="${c}"></span>`).join('')}</div>
+        <p class="small muted">${window.KNITWIT_AI_URL ? 'My reader is offline right now' : 'Picture reading isn’t switched on'}, so tell me what it is if I ask.</p>`;
     }
-    let linkNote = '';
-    if (link) {
-      const lp = K.parseLink(link);
-      if (lp) {
-        S.link = link; S.spec.reference = link; mergeParsed(lp); found.push(...lp.found.filter((f) => !found.includes(f)));
-        linkNote = `<p class="small muted">I can’t open other websites from here, so I read the words in the link itself${lp.found.length ? '' : ' (nothing useful there)'}. I’ve saved the link on your pattern for reference.</p>`;
-      } else linkNote = `<p class="small muted">That doesn’t look like a web address, so I skipped it.</p>`;
-    }
-    let photoNote = '';
-    if (photo) {
-      S.photo = photo.thumb; S.palette = photo.palette;
-      photoNote = `<p>I pulled these colours from your photo:</p><div class="palette">${photo.palette.map((c) => `<span style="background:${c}" title="${c}"></span>`).join('')}</div>
-        <p class="small muted">I can’t recognise what’s in a picture yet, so tell me what it is if I ask.</p>`;
-    }
-    const summary = found.length ? `<p>Got it. I picked up:</p><div class="found">${found.map((f) => `<span class="tag">${esc(f)}</span>`).join('')}</div>` : (text && !link && !photo ? `<p>Thanks! I’ll ask a few questions to fill in the details.</p>` : '');
+    const summary = found.length ? `${aiNote}<p>Got it. I picked up:</p><div class="found">${found.map((f) => `<span class="tag">${esc(f)}</span>`).join('')}</div>` : (aiNote || (text && !link && !photo ? `<p>Thanks! I’ll ask a few questions to fill in the details.</p>` : ''));
     const before = (S.warned || 0);
     const newUns = (S.unsupported || []).slice(before);
     S.warned = (S.unsupported || []).length;
@@ -336,7 +377,7 @@
     if (!msg.value) msg.placeholder = 'Add a few words (optional)';
   }
 
-  // Photo: small thumbnail + dominant colours, all in the browser. Nothing is uploaded.
+  // Photo: thumbnail + dominant colours in the browser. A 1024px copy goes to the AI server only if one is configured.
   function readPhoto(file) {
     return new Promise((resolve, reject) => {
       const img = new Image();
@@ -346,6 +387,9 @@
         const c = document.createElement('canvas'); c.width = Math.round(img.width * r); c.height = Math.round(img.height * r);
         const ctx = c.getContext('2d'); ctx.drawImage(img, 0, 0, c.width, c.height);
         const thumb = c.toDataURL('image/jpeg', 0.72);
+        const big = document.createElement('canvas'); const rb = Math.min(1, 1024 / Math.max(img.width, img.height));
+        big.width = Math.round(img.width * rb); big.height = Math.round(img.height * rb); big.getContext('2d').drawImage(img, 0, 0, big.width, big.height);
+        const ai = big.toDataURL('image/jpeg', 0.82).split(',')[1];
         const s = document.createElement('canvas'); s.width = 48; s.height = 48;
         const sx = s.getContext('2d'); sx.drawImage(img, 0, 0, 48, 48);
         const d = sx.getImageData(0, 0, 48, 48).data;
@@ -359,7 +403,7 @@
         for (const c1 of sorted) { if (picks.every((p) => Math.hypot(p[0] - c1[0], p[1] - c1[1], p[2] - c1[2]) > 60)) picks.push(c1); if (picks.length === 5) break; }
         const hex = picks.map((p) => '#' + p.map((x) => Math.round(x).toString(16).padStart(2, '0')).join(''));
         URL.revokeObjectURL(url);
-        resolve({ thumb, palette: hex });
+        resolve({ thumb, palette: hex, ai });
       };
       img.onerror = reject; img.src = url;
     });

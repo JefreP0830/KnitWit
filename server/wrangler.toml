@@ -1,0 +1,9 @@
+name = "knitwit-ai"
+main = "src/index.js"
+compatibility_date = "2026-12-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+# Only pages served from these origins may call the server.
+ALLOWED_ORIGINS = "https://jefrep0830.github.io,http://localhost:8765"
+# The secret ANTHROPIC_API_KEY is set with: npx wrangler secret put ANTHROPIC_API_KEY
