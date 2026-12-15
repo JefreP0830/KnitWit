@@ -114,6 +114,8 @@
       else if (t === 'scarf' && p.sizeHint === 'child') s.size = 'child';
     }
     if (p.cardiganAsked) S.cardigan = true;
+    ['neck', 'sleeve', 'length'].forEach((k) => { if (p[k] && !s[k]) s[k] = p[k]; });
+    if (p.unsupported) S.unsupported = [...(S.unsupported || []), ...p.unsupported.filter((u) => !(S.unsupported || []).some((x) => x.asked === u.asked))];
   }
 
   function handleInput(text, link, photo) {
@@ -146,7 +148,11 @@
         <p class="small muted">I can’t recognise what’s in a picture yet, so tell me what it is if I ask.</p>`;
     }
     const summary = found.length ? `<p>Got it. I picked up:</p><div class="found">${found.map((f) => `<span class="tag">${esc(f)}</span>`).join('')}</div>` : (text && !link && !photo ? `<p>Thanks! I’ll ask a few questions to fill in the details.</p>` : '');
-    if (summary || linkNote || photoNote) bot(summary + photoNote + linkNote);
+    const before = (S.warned || 0);
+    const newUns = (S.unsupported || []).slice(before);
+    S.warned = (S.unsupported || []).length;
+    const unsNote = newUns.length ? `<p><b>Straight answer: I can’t make all of that yet.</b></p><ul>${newUns.map((u) => `<li>You asked for ${esc(u.asked)}; I’d give you ${esc(u.instead)}.</li>`).join('')}</ul><p class="small muted">The rest of your pattern will still match what you asked for. Stop here if that’s a dealbreaker.</p>` : '';
+    if (summary || linkNote || photoNote || unsNote) bot(summary + photoNote + linkNote + unsNote);
     if (S.pending) S.pending = null;
     setTimeout(nextQuestion, 250);
   }
@@ -174,11 +180,12 @@
       opts: () => [...Object.entries(sizeSets[s.type]).map(([k, v]) => ({ label: v.label, sub: sizeSub(s.type, v), value: k })), { label: 'Custom measurements', value: '__custom' }] });
     if (s.type === 'washcloth') q.push({ key: 'size', ask: 'How big?', opts: () => [{ label: 'Washcloth', sub: '8 in / 20 cm square', value: 'std' }, { label: 'Dishcloth', sub: '9 in / 23 cm square', value: 'dish', custom: { w: 9 } }, { label: 'Custom measurements', value: '__custom' }] });
     if (s.type === 'sweater') {
+      q.push({ key: 'neck', ask: 'Which neckline?', opts: () => [{ label: 'Crew neck', sub: 'Round, sits at the base of the neck', value: 'crew' }, { label: 'V-neck', sub: 'Point at centre front', value: 'v' }] });
       q.push({ key: 'fit', ask: 'How should it fit? (Ease is extra room added to the chest.)', opts: () => Object.entries(K.FITS).map(([k, v]) => ({ label: v.label, value: k })) });
       q.push({ key: 'length', ask: 'Body length?', opts: () => Object.entries(K.LENGTHS).map(([k, v]) => ({ label: v.label, sub: `${v.under} in / ${K.cm(v.under)} cm from underarm`, value: k })) });
       q.push({ key: 'sleeve', ask: 'Sleeve length?', opts: () => Object.entries(K.SLEEVES).map(([k, v]) => ({ label: v.label, value: k })) });
     }
-    q.push({ key: 'weight', ask: 'What yarn weight? It’s the number in the little skein symbol on the label.', opts: () => W.map((w) => ({ label: `${w.id} · ${w.name}`, sub: w.aka, value: w.id })).concat([{ label: 'Not sure', sub: 'Use worsted (4), the most common', value: 4 }]) });
+    q.push({ key: 'weight', ask: 'What yarn weight? It’s the number in the little skein symbol on the label.', opts: () => W.map((w) => ({ label: `${w.id} · ${w.name}`, sub: w.aka, value: w.id })).concat([{ label: 'Not sure', sub: 'Use worsted (4), the most common', value: 4 }, { label: 'I know my gauge', sub: 'Enter stitches and rows; I’ll work out the weight', value: '__custom', primary: true }]) });
     if (s.type && stitchSets[s.type]) q.push({ key: 'stitch', ask: s.type === 'hat' ? 'Stitch for the body of the hat? (The brim is always ribbed.)' : 'Which stitch pattern?', opts: () => stitchSets[s.type].map((k) => ({ label: K.STITCHES[k].name, sub: stitchSub[k], value: k })) });
     q.push({ key: 'gauge', ask: 'Have you knit a gauge swatch with this yarn?', opts: () => { const w = K.weightBy(s.weight ?? 4); return [{ label: 'No, use the standard', sub: `${w.sts} sts × ${w.rows} rows per 4 in / 10 cm`, value: '__std', primary: true }, { label: 'Yes, enter my gauge', value: '__custom' }]; } });
     q.push({ key: 'skeinYds', ask: 'How much yarn is in one ball? (It’s on the label.) I’ll use it to count balls.', opts: () => { const w = K.weightBy(s.weight ?? 4); return [{ label: `Not sure (use ${w.skein} yd)`, value: w.skein, primary: true }, { label: 'Enter amount', value: '__custom' }]; } });
@@ -211,7 +218,6 @@
     else if (q.key === 'size') { S.spec.size = o.value; S.spec.custom = o.custom || null; }
     else if (q.key === 'type') { if (S.spec.type !== o.value) { S.spec.size = undefined; S.spec.custom = null; if (o.value !== 'hat' && !stitchSets[o.value]?.includes(S.spec.stitch)) S.spec.stitch = undefined; } S.spec.type = o.value; }
     else S.spec[q.key] = o.value;
-    if (q.key === 'type' && o.value === 'sweater' && S.cardigan) bot('<p>Heads up: v1 makes pullovers only. A cardigan version is on the list. I’ll write a pullover for now.</p>');
     S.pending = null;
     setTimeout(nextQuestion, 200);
   }
@@ -220,7 +226,7 @@
     const form = document.createElement('form'); form.className = 'inline-form';
     let fields;
     if (q.key === 'size') fields = customFields[S.spec.type].map(([k, l]) => [k, `${l} (${prefs.unit})`]);
-    else if (q.key === 'gauge') fields = [['sts', `Stitches per ${prefs.unit === 'cm' ? '10 cm' : '4 in'}`], ['rows', `Rows per ${prefs.unit === 'cm' ? '10 cm' : '4 in'}`]];
+    else if (q.key === 'gauge' || q.key === 'weight') fields = [['sts', `Stitches per ${prefs.unit === 'cm' ? '10 cm' : '4 in'}`], ['rows', `Rows per ${prefs.unit === 'cm' ? '10 cm' : '4 in'}`]];
     else fields = [['yds', prefs.unit === 'cm' ? 'Metres per ball' : 'Yards per ball']];
     form.innerHTML = fields.map(([k, l]) => `<label>${esc(l)}<input name="${k}" type="number" inputmode="decimal" step="0.1" min="0.1" required></label>`).join('') + '<button class="chip primary" type="submit">OK</button>';
     b.appendChild(form);
@@ -235,9 +241,11 @@
         if (S.spec.type === 'hat') c.height = Math.min(10, Math.max(6, c.head * 0.4));
         S.spec.size = '__custom'; S.spec.custom = c;
         me(fields.map(([k, l]) => `${esc(l.split(' (')[0])}: ${v[k]} ${prefs.unit}`).join('<br>'));
-      } else if (q.key === 'gauge') {
+      } else if (q.key === 'gauge' || q.key === 'weight') {
         S.spec.gauge = { sts: v.sts, rows: v.rows };
+        if (q.key === 'weight') { S.spec.weight = K.weightForGauge(v.sts); S.asked.add('gauge'); }
         me(`${v.sts} sts × ${v.rows} rows per ${prefs.unit === 'cm' ? '10 cm' : '4 in'}`);
+        if (q.key === 'weight') { const w = K.weightBy(S.spec.weight); bot(`<p>That’s ${esc(w.name)} weight (CYC ${w.id}, ${esc(w.aka)}). I’ll use your exact gauge for every number.</p>`); }
       } else {
         S.spec.skeinYds = prefs.unit === 'cm' ? Math.round(v.yds / 0.9144) : v.yds;
         me(`${v.yds} ${prefs.unit === 'cm' ? 'm' : 'yd'} per ball`);
@@ -426,14 +434,36 @@
         ${txt(x + w / 2, y - 6, 'wingspan ' + lab(sc.w))}${txt(x + w / 2 + 6, y + h / 2, lab(sc.h), 'start')}</svg>`;
     }
     if (sc.kind === 'sweater') {
-      const total = sc.h + sc.yoke; const s = 150 / Math.max(sc.w / 2 + sc.sleeve, total);
-      const bw = (sc.w / 2) * s, bh = sc.h * s, yk = sc.yoke * s, sl = sc.sleeve * s;
-      const cx = 115, top = 14, ny = top + yk; const neck = bw * 0.35;
-      const path = `M${cx - neck} ${top} L${cx - bw / 2 - sl * 0.75} ${ny + sl * 0.55} L${cx - bw / 2 - sl * 0.75 + 16} ${ny + sl * 0.55 + 14} L${cx - bw / 2} ${ny + 6}
-        V${ny + bh} H${cx + bw / 2} V${ny + 6} L${cx + bw / 2 + sl * 0.75 - 16} ${ny + sl * 0.55 + 14} L${cx + bw / 2 + sl * 0.75} ${ny + sl * 0.55} L${cx + neck} ${top} Q${cx} ${top + 14} ${cx - neck} ${top} Z`;
-      return `<svg viewBox="0 0 230 ${ny + bh + 44}"><path d="${path}" ${fill} stroke-linejoin="round"/>
-        <line x1="${cx - neck}" y1="${top}" x2="${cx - bw / 2}" y2="${ny + 6}" stroke="#D9CCF3" stroke-dasharray="4 3"/><line x1="${cx + neck}" y1="${top}" x2="${cx + bw / 2}" y2="${ny + 6}" stroke="#D9CCF3" stroke-dasharray="4 3"/>
-        ${txt(cx, ny + bh + 18, 'chest ' + lab(sc.w))}${txt(cx, ny + bh + 34, 'underarm to hem ' + lab(sc.h))}</svg>`;
+      // Flat-lay pullover: body rectangle, raglan lines neck→underarm, sleeves angled down 55°.
+      const bw = sc.w / 2, bh = sc.h, yk = sc.yoke, sl = sc.sleeve;
+      const neckW = Math.max(6, bw * 0.34), cuffW = Math.max(3.5, bw * 0.17);
+      const th = 55 * Math.PI / 180, d = [Math.cos(th), Math.sin(th)];
+      const side = (sgn) => {
+        const N = [sgn * neckW / 2, 0], U = [sgn * bw / 2, yk];
+        const dir = [sgn * d[0], d[1]];
+        const C1 = [U[0] + dir[0] * sl, U[1] + dir[1] * sl]; // cuff, underside
+        // perpendicular from C1 toward the top edge of the sleeve
+        const perp = [dir[1] * sgn, -dir[0] * sgn];
+        const C2 = [C1[0] + perp[0] * cuffW, C1[1] + perp[1] * cuffW];
+        // shoulder point: where the sleeve top meets the yoke, along the line from N outward
+        const S = [sgn * (neckW / 2 + (bw / 2 - neckW / 2) * 0.55), yk * 0.15];
+        return { N, U, C1, C2, S };
+      };
+      const L = side(-1), R = side(1);
+      const vy = sc.neck === 'v' ? Math.min(yk + bh * 0.3, sc.vDepth) : Math.min(3, yk * 0.3);
+      const pts = [L.N, L.S, L.C2, L.C1, L.U, [-bw / 2, yk + bh], [bw / 2, yk + bh], R.U, R.C1, R.C2, R.S, R.N];
+      const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
+      const minX = Math.min(...xs), maxX = Math.max(...xs), maxY = Math.max(...ys);
+      const k = 200 / Math.max(maxX - minX, maxY);
+      const P = (q) => `${(q[0] - minX) * k + 15} ${q[1] * k + 12}`;
+      const necky = vy * k + 12;
+      const neckPath = sc.neck === 'v' ? `L${(0 - minX) * k + 15} ${necky}` : `Q${(0 - minX) * k + 15} ${necky + vy * k * 0.6} ${P(L.N)}`;
+      const outline = `M${P(L.N)} L${P(L.S)} L${P(L.C2)} L${P(L.C1)} L${P(L.U)} L${P([-bw / 2, yk + bh])} L${P([bw / 2, yk + bh])} L${P(R.U)} L${P(R.C1)} L${P(R.C2)} L${P(R.S)} L${P(R.N)} ${neckPath} Z`;
+      const H = maxY * k + 12;
+      return `<svg viewBox="0 0 ${(maxX - minX) * k + 30} ${H + 44}"><path d="${outline}" ${fill} stroke-linejoin="round"/>
+        <line x1="${(L.N[0] - minX) * k + 15}" y1="12" x2="${(L.U[0] - minX) * k + 15}" y2="${L.U[1] * k + 12}" stroke="#B9A5E6" stroke-dasharray="4 3"/>
+        <line x1="${(R.N[0] - minX) * k + 15}" y1="12" x2="${(R.U[0] - minX) * k + 15}" y2="${R.U[1] * k + 12}" stroke="#B9A5E6" stroke-dasharray="4 3"/>
+        ${txt((0 - minX) * k + 15, H + 16, 'chest ' + lab(sc.w))}${txt((0 - minX) * k + 15, H + 32, 'underarm to hem ' + lab(sc.h))}</svg>`;
     }
     return '';
   }
