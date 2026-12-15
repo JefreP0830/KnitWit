@@ -367,6 +367,8 @@
   }
 
   const BUILDERS = { scarf: buildScarf, washcloth: buildWashcloth, blanket: buildBlanket, cowl: buildCowl, hat: buildHat, shawl: buildShawl, sweater: buildSweater };
+  const PROJ = root.KnitWitProjects || (typeof require !== 'undefined' ? require('./projects.js') : { TYPES: {} });
+  Object.entries(PROJ.TYPES).forEach(([k, v]) => { TYPES[k] = { name: v.name, skill: v.skill, blurb: v.blurb }; BUILDERS[k] = v.build; });
 
   // spec: { type, weight, stitch, size, custom, fit, length, sleeve, gauge:{sts,rows}, skeinYds, colors[], fiber, idea }
   function generate(spec) {
@@ -392,12 +394,17 @@
 
   // ---------- Idea parsing (keyword, not AI) ----------
   const TYPE_WORDS = {
+    tam: ['tam', 'beret', 'tam o shanter'],
     hat: ['hat', 'beanie', 'toque', 'tuque', 'cap', 'bonnet', 'slouchy', 'pom'],
     scarf: ['scarf', 'scarves', 'muffler'],
     cowl: ['cowl', 'snood', 'infinity', 'neckwarmer', 'neck warmer', 'gaiter'],
     blanket: ['blanket', 'afghan', 'throw', 'baby blanket', 'quilt', 'lovey'],
     washcloth: ['washcloth', 'dishcloth', 'dish cloth', 'facecloth', 'cloth', 'potholder'],
     shawl: ['shawl', 'wrap', 'shawlette', 'kerchief', 'stole'],
+    mittens: ['mitten', 'mittens', 'mitts'], gloves: ['glove', 'gloves', 'fingerless'], slippers: ['slipper', 'slippers', 'house socks'],
+    socks: ['sock', 'socks'], tank: ['tank', 'tank top', 'camisole', 'cami', 'shell'],
+    vest: ['vest', 'waistcoat', 'sleeveless', 'slipover', 'tank'], pillow: ['pillow', 'cushion', 'pillow cover'], bag: ['bag', 'tote', 'purse', 'pouch', 'market bag'],
+    dress: ['dress', 'tunic dress', 'sweater dress'], skirt: ['skirt'], toy: ['toy', 'teddy', 'bear', 'amigurumi', 'stuffed', 'plush', 'doll'],
     sweater: ['sweater', 'jumper', 'pullover', 'raglan', 'jersey', 'cardigan', 'cardi', 'hoodie', 'top', 'jacket'],
   };
   const WEIGHT_WORDS = [
@@ -416,7 +423,7 @@
     { words: ['lace', 'lacy', 'eyelet'], asked: 'lace patterns', instead: 'the plain stitch you choose', unlessWeight: true },
     { words: ['fair isle', 'colorwork', 'colourwork', 'stranded', 'intarsia', 'nordic', 'snowflake'], asked: 'colourwork', instead: 'a single-colour pattern' },
     { words: ['brioche', 'twisted stitch', 'bobble', 'bobbles'], asked: 'that stitch', instead: 'the plain stitch you choose' },
-    { words: ['sock', 'socks', 'mitten', 'mittens', 'glove', 'gloves', 'slipper', 'slippers', 'vest', 'tank', 'dress', 'skirt', 'toy', 'amigurumi', 'pillow', 'bag'], asked: 'that kind of project', instead: 'one of the 7 project types', notWeight: true },
+    { words: ['crochet', 'crocheted', 'granny square', 'tunisian'], asked: 'crochet', instead: 'a knitted version (KnitWit writes knitting patterns)' },
   ];
 
   function has(text, word) {
@@ -426,7 +433,8 @@
   function parseIdea(raw) {
     const text = ` ${String(raw || '').toLowerCase().replace(/[-_/+]+/g, ' ')} `;
     const out = { found: [] };
-    for (const [t, words] of Object.entries(TYPE_WORDS)) if (words.some((wd) => has(text, wd))) { out.type = t; out.found.push(TYPES[t].name.toLowerCase()); break; }
+    const typeText = text.replace(/sock (yarn|weight)|cowl ?neck|boat ?neck|turtle ?neck|top ?down|cap sleeve/g, ' ');
+    for (const [t, words] of Object.entries(TYPE_WORDS)) if (words.some((wd) => has(typeText, wd))) { out.type = t; out.found.push(TYPES[t].name.toLowerCase()); break; }
     for (const [id, words] of WEIGHT_WORDS) if (words.some((wd) => has(text, wd))) { out.weight = id; out.found.push(`${WEIGHTS[id].name.toLowerCase()} yarn`); break; }
     for (const [k, words] of STITCH_WORDS) if (words.some((wd) => has(text, wd))) { out.stitch = k; out.found.push(STITCHES[k].name.toLowerCase()); break; }
     out.colors = COLOR_WORDS.filter((c) => has(text, c));
@@ -440,6 +448,9 @@
     for (const [k, re] of NECKW) if (re.test(text)) { out.neck = k; break; }
     const CONW = [['saddle', /saddle/], ['moddrop', /modified drop/], ['drop', /drop ?(shoulder|sleeve)/], ['setin', /set ?in/], ['yoke', /yoke|icelandic|lopapeysa|nordic yoke/], ['raglan', /raglan/]];
     for (const [k, re] of CONW) if (re.test(text)) { out.construction = k; break; }
+    const lenW = text.match(/\b(mini|knee|midi|maxi)\b/); if (lenW) out.skirtLen = lenW[1];
+    if (/fingerless/.test(text)) out.fingerless = true;
+    const num = text.match(/(\d+(?:\.\d+)?) ?(inch|inches|in|cm)\b/); if (num) out.number = num[2] === 'cm' ? +num[1] / 2.54 : +num[1];
     if (/top ?down/.test(text)) out.direction = 'top';
     else if (/bottom ?up|seamed|in pieces|flat pieces/.test(text)) out.direction = 'bottom';
     if (/cardigan|cardi\b|button|zip/.test(text)) { out.cardigan = true; if (!out.type) out.type = 'sweater'; }
