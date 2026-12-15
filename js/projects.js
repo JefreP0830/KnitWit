@@ -215,10 +215,10 @@
     const baseW = even(b.w * spi), baseRows = even(b.d * rpi * 1.6);
     const around = 2 * baseW + 2 * Math.round(baseRows / 2);
     const strap = even(1.25 * spi);
-    return { finished: `${fmt(b.w)} wide × ${fmt(b.h)} tall × ${fmt(b.d)} deep, plus straps`, area: (2 * b.w + 2 * b.d) * b.h + b.w * b.d + 2 * 1.25 * 24, stitchKey: spec.stitch || 'garter',
+    return { finished: `${fmt(b.w)} wide × ${fmt(b.h)} tall × ${fmt(b.d)} deep, plus straps`, area: (2 * b.w + 2 * b.d) * b.h + b.w * b.d + 2 * 1.25 * 24, stitchKey: ['garter', 'seed', 'stockinette'].includes(spec.stitch) ? spec.stitch : (spec.stitch ? 'stockinette' : 'garter'),
       sections: [{ h: 'Base', steps: [`CO ${baseW} sts. Knit every row (garter) for ${fmt(b.d)} (about ${baseRows} rows, ${baseRows / 2} ridges). Do not bind off.`] },
         { h: 'Sides', steps: [`Knit across, then pick up and knit 1 st in each garter ridge along the short side (${baseRows / 2} sts), ${baseW} sts along the CO edge, and ${baseRows / 2} along the other side. (${around} sts) Join in the round.`,
-          `Work in ${spec.stitch === 'seed' ? 'seed stitch' : spec.stitch === 'stockinette' ? 'stockinette' : 'garter (knit 1 round, purl 1 round)'} until bag measures ${fmt(b.h - 1)} from the base.`,
+          `Work in ${spec.stitch === 'seed' ? 'seed stitch' : spec.stitch && spec.stitch !== 'garter' ? 'stockinette' : 'garter (knit 1 round, purl 1 round)'} until bag measures ${fmt(b.h - 1)} from the base.`,
           'Work 1 in (2.5 cm) of garter for a firm top edge. BO.'] },
         { h: 'Straps (make 2)', steps: [`CO ${strap} sts. Knit every row until strap measures ${fmt(b.w > 12 ? 24 : 14)}. BO.`, `Sew each strap end to the inside top edge, ${fmt(b.w * 0.25)} in from the sides.`] }],
       schematic: { kind: 'bag', w: b.w, h: b.h }, notes: ['Cotton or linen holds its shape best. Line the bag with fabric if you will carry heavy items.'], skill: 1 };

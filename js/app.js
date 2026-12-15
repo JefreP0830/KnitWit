@@ -103,7 +103,7 @@
     const s = S.spec;
     if (p.type && !s.type) s.type = p.type;
     if (p.weight != null && s.weight == null) s.weight = p.weight;
-    if (p.stitch && !s.stitch && (p.type || s.type) !== 'sweater') s.stitch = p.stitch;
+    if (p.stitch && !s.stitch) s.stitch = p.stitch;
     if (p.colors && p.colors.length) s.colors = [...new Set([...(s.colors || []), ...p.colors])];
     if (p.fiber && !s.fiber) s.fiber = p.fiber;
     if (p.slouch) s.slouch = true;
@@ -167,12 +167,26 @@
   const sizeSets = { hat: K.HAT_SIZES, scarf: K.SCARF_SIZES, cowl: K.COWL_SIZES, blanket: K.BLANKET_SIZES, shawl: K.SHAWL_SIZES, sweater: K.SWEATER_SIZES, vest: K.SWEATER_SIZES, tank: K.SWEATER_SIZES, dress: K.SWEATER_SIZES };
   Object.entries(PJ).forEach(([k, v]) => { if (v.sizes) sizeSets[k] = v.sizes; });
   const garment = (t) => ['sweater', 'vest', 'tank', 'dress'].includes(t);
+  const ALL_FLAT = ['garter', 'seed', 'stockinette', 'rib1', 'rib2', 'cable', 'lace', 'eyelet', 'bobble', 'twisted', 'brioche', 'stripes', 'fairisle'];
+  const WEAR = ['stockinette', 'seed', 'cable', 'lace', 'twisted', 'bobble', 'stripes', 'fairisle'];
+  const HANDS_FEET = ['stockinette', 'twisted', 'cable', 'stripes', 'fairisle'];
   const stitchSets = {
-    washcloth: ['garter', 'seed'], scarf: ['garter', 'seed', 'rib1', 'rib2', 'stockinette'], cowl: ['rib2', 'rib1', 'seed', 'garter', 'stockinette'],
-    hat: ['stockinette', 'rib2', 'rib1', 'seed'], blanket: ['garter', 'seed', 'stockinette', 'rib2'], shawl: ['garter', 'stockinette'],
-    pillow: ['stockinette', 'seed', 'garter', 'rib2'], bag: ['garter', 'seed', 'stockinette'],
+    washcloth: ['garter', 'seed'], scarf: ALL_FLAT, cowl: ['rib2', 'rib1', 'seed', 'garter', 'stockinette', 'cable', 'lace', 'twisted', 'brioche', 'stripes', 'fairisle'],
+    hat: ['stockinette', 'rib2', 'rib1', 'seed', 'cable', 'twisted', 'bobble', 'lace', 'stripes', 'fairisle'], blanket: ['garter', 'seed', 'stockinette', 'rib2', 'cable', 'lace', 'eyelet', 'bobble', 'stripes'],
+    shawl: ['garter', 'stockinette', 'eyelet'], pillow: ['stockinette', 'seed', 'garter', 'rib2', 'cable', 'bobble', 'stripes', 'fairisle'], bag: ['garter', 'seed', 'stockinette', 'stripes'],
+    sweater: WEAR, vest: WEAR, tank: ['stockinette', 'seed', 'lace', 'eyelet', 'stripes'], dress: ['stockinette', 'seed', 'lace', 'cable', 'stripes', 'fairisle'], skirt: ['stockinette', 'seed', 'lace', 'cable', 'stripes'],
+    mittens: HANDS_FEET, gloves: ['stockinette', 'twisted', 'stripes'], socks: HANDS_FEET, slippers: ['stockinette', 'stripes', 'fairisle'], tam: ['stockinette', 'fairisle', 'stripes', 'twisted'],
   };
-  const stitchSub = { garter: 'Bumpy, squishy, lies flat', seed: 'Pebbly texture, lies flat', rib1: 'Stretchy columns', rib2: 'Stretchy, bold columns', stockinette: 'Smooth V’s (edges get a border)' };
+  const stitchSub = { garter: 'Bumpy, squishy, lies flat', seed: 'Pebbly texture, lies flat', rib1: 'Stretchy columns', rib2: 'Stretchy, bold columns', stockinette: 'Smooth V’s',
+    cable: 'Twisted ropes; uses a cable needle', lace: 'Wavy scallops with holes (feather and fan)', eyelet: 'Rows of little holes', bobble: 'Raised dots', twisted: 'Crisp rib, twisted stitches',
+    brioche: 'Thick, squishy, reversible', stripes: 'Two colours, 4-row stripes', fairisle: 'Two-colour diamond motif' };
+  // Pick the nearest allowed stitch when an idea asks for one this item doesn't offer.
+  function fitStitch() {
+    const s = S.spec, set = stitchSets[s.type];
+    if (!s.stitch || !set || set.includes(s.stitch)) return;
+    const near = { lace: 'eyelet', eyelet: 'lace', brioche: 'rib2', twisted: 'rib1', bobble: 'seed', fairisle: 'stripes', rib1: 'rib2', rib2: 'rib1' }[s.stitch];
+    s.stitch = set.includes(near) ? near : undefined;
+  }
 
   const customFields = {
     hat: [['head', 'Head around']], scarf: [['w', 'Width'], ['l', 'Length']], cowl: [['c', 'Around'], ['h', 'Height']],
@@ -202,7 +216,7 @@
       q.push({ key: 'sleeve', ask: 'Sleeve length?', opts: () => Object.entries(K.SLEEVES).map(([k, v]) => ({ label: v.label, value: k })) });
     }
     q.push({ key: 'weight', ask: 'What yarn weight? It’s the number in the little skein symbol on the label.', opts: () => W.map((w) => ({ label: `${w.id} · ${w.name}`, sub: w.aka, value: w.id })).concat([{ label: 'Not sure', sub: 'Use worsted (4), the most common', value: 4 }, { label: 'I know my gauge', sub: 'Enter stitches and rows; I’ll work out the weight', value: '__custom', primary: true }]) });
-    if (s.type && stitchSets[s.type]) q.push({ key: 'stitch', ask: s.type === 'hat' ? 'Stitch for the body of the hat? (The brim is always ribbed.)' : 'Which stitch pattern?', opts: () => stitchSets[s.type].map((k) => ({ label: K.STITCHES[k].name, sub: stitchSub[k], value: k })) });
+    if (s.type && stitchSets[s.type]) q.push({ key: 'stitch', ask: s.type === 'hat' ? 'Stitch for the body of the hat? (The brim is always ribbed.)' : garment(s.type) || stitchSets[s.type] === HANDS_FEET ? 'Stitch pattern for the main fabric? (Ribbing and edges stay as they are.)' : 'Which stitch pattern?', opts: () => stitchSets[s.type].map((k) => ({ label: K.STITCHES[k].name, sub: stitchSub[k], value: k })) });
     q.push({ key: 'gauge', ask: 'Have you knit a gauge swatch with this yarn?', opts: () => { const w = K.weightBy(s.weight ?? 4); return [{ label: 'No, use the standard', sub: `${w.sts} sts × ${w.rows} rows per 4 in / 10 cm`, value: '__std', primary: true }, { label: 'Yes, enter my gauge', value: '__custom' }]; } });
     q.push({ key: 'skeinYds', ask: 'How much yarn is in one ball? (It’s on the label.) I’ll use it to count balls.', opts: () => { const w = K.weightBy(s.weight ?? 4); return [{ label: `Not sure (use ${w.skein} yd)`, value: w.skein, primary: true }, { label: 'Enter amount', value: '__custom' }]; } });
     return q;
@@ -221,6 +235,7 @@
   }
 
   function nextQuestion() {
+    fitStitch();
     const qs = questions();
     const q = qs.find((x) => S.askAll ? !S.asked.has(x.key) : (S.spec[x.key] == null && !S.asked.has(x.key)));
     if (!q) return finish();
@@ -236,7 +251,7 @@
     me(esc(o.label));
     if (q.key === 'gauge') { S.spec.gauge = null; }
     else if (q.key === 'size') { S.spec.size = o.value; S.spec.custom = o.custom || null; }
-    else if (q.key === 'type') { if (S.spec.type !== o.value) { S.spec.size = undefined; S.spec.custom = null; if (o.value !== 'hat' && !stitchSets[o.value]?.includes(S.spec.stitch)) S.spec.stitch = undefined; } S.spec.type = o.value; }
+    else if (q.key === 'type') { if (S.spec.type !== o.value) { S.spec.size = undefined; S.spec.custom = null;  } S.spec.type = o.value; }
     else S.spec[q.key] = o.value;
     S.pending = null;
     setTimeout(nextQuestion, 200);
@@ -390,6 +405,7 @@
         <div class="schematic" aria-label="Schematic drawing">${schematic(p.schematic)}</div>
       </div>
       ${sections}
+      ${charts(p, sess)}
       ${p.notes.length ? `<h3>Notes</h3><ul class="notes">${p.notes.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : ''}
       <h3>Abbreviations</h3>
       <ul class="abbr">${p.abbreviations.map((a) => `<li><b>${esc(a.k)}</b> ${esc(a.v)}</li>`).join('')}</ul>
@@ -427,6 +443,86 @@
   }
 
   // ---------- Schematic SVG ----------
+  // ---- Knitting charts (CYC-style symbols) ----
+  const COLOR_HEX = { red: '#C62828', orange: '#EF6C00', yellow: '#F9C80E', green: '#2E7D32', blue: '#1565C0', purple: '#6D28D9', violet: '#7C3AED', lavender: '#B79CED', lilac: '#C8A2C8', plum: '#7B2D5F',
+    pink: '#EC6FA0', magenta: '#C2185B', brown: '#6D4C41', tan: '#C8A27A', beige: '#E3D3B5', cream: '#F5EFE0', ivory: '#FBF7EA', white: '#FFFFFF', black: '#1E1E1E', grey: '#8A8A8A', gray: '#8A8A8A',
+    charcoal: '#3A3A3A', navy: '#1A2A5A', teal: '#00796B', turquoise: '#26A69A', mustard: '#D4A017', rust: '#B7472A', burgundy: '#7B1E2B', maroon: '#6A1B24', olive: '#6B7A2A', sage: '#9CAF88',
+    mint: '#A8E6CF', coral: '#FF7F6B', gold: '#D4AF37', silver: '#B8BCC2', oatmeal: '#D9CBB0' };
+  function chartColours(p, sess) {
+    const named = (p.colors || []).map((c) => COLOR_HEX[c]).filter(Boolean);
+    const list = [...named, ...(sess.palette || [])];
+    return [list[0] || '#6D28D9', list[1] || '#F5EFE0'];
+  }
+  const INK = '#1E1530';
+  function sym(t, x, y, c, w = 1, cols) {
+    const cx = x + c / 2, cy = y + c / 2, r = c;
+    switch (t) {
+      case 'p': return `<circle cx="${cx}" cy="${cy}" r="${c * 0.14}" fill="${INK}"/>`;
+      case 'yo': return `<circle cx="${cx}" cy="${cy}" r="${c * 0.28}" fill="none" stroke="${INK}" stroke-width="1.6"/>`;
+      case 'k2tog': return `<line x1="${x + r * .2}" y1="${y + r * .8}" x2="${x + r * .8}" y2="${y + r * .2}" stroke="${INK}" stroke-width="1.8"/>`;
+      case 'ssk': return `<line x1="${x + r * .2}" y1="${y + r * .2}" x2="${x + r * .8}" y2="${y + r * .8}" stroke="${INK}" stroke-width="1.8"/>`;
+      case 'cdd': return `<polyline points="${x + r * .2},${y + r * .8} ${cx},${y + r * .2} ${x + r * .8},${y + r * .8}" fill="none" stroke="${INK}" stroke-width="1.6"/><line x1="${cx}" y1="${y + r * .2}" x2="${cx}" y2="${y + r * .85}" stroke="${INK}" stroke-width="1.6"/>`;
+      case 'ktbl': return `<path d="M${x + r * .3} ${y + r * .85} L${x + r * .65} ${y + r * .3} A${r * .15} ${r * .15} 0 1 0 ${x + r * .35} ${y + r * .3} L${x + r * .7} ${y + r * .85}" fill="none" stroke="${INK}" stroke-width="1.5"/>`;
+      case 'mb': return `<ellipse cx="${cx}" cy="${cy}" rx="${c * .34}" ry="${c * .28}" fill="${INK}"/>`;
+      case 'sl1yo': return `<polyline points="${x + r * .25},${y + r * .25} ${cx},${y + r * .8} ${x + r * .75},${y + r * .25}" fill="none" stroke="${INK}" stroke-width="1.6"/><path d="M${x + r * .2} ${y + r * .25} Q${cx} ${y - r * .05} ${x + r * .8} ${y + r * .25}" fill="none" stroke="${INK}" stroke-width="1.2"/>`;
+      case 'brk': return `<polyline points="${x + r * .25},${y + r * .5} ${cx},${y + r * .2} ${x + r * .75},${y + r * .5}" fill="none" stroke="${INK}" stroke-width="1.6"/><line x1="${cx}" y1="${y + r * .2}" x2="${cx}" y2="${y + r * .85}" stroke="${INK}" stroke-width="1.6"/>`;
+      case 'brp': return `<polyline points="${x + r * .25},${y + r * .5} ${cx},${y + r * .8} ${x + r * .75},${y + r * .5}" fill="none" stroke="${INK}" stroke-width="1.6"/><line x1="${cx}" y1="${y + r * .15}" x2="${cx}" y2="${y + r * .8}" stroke="${INK}" stroke-width="1.6"/>`;
+      case 'c4f': case 'c6f': case 'c4b': case 'c6b': {
+        const W = c * w, front = t.endsWith('f');
+        const back = front ? [x + W * .2, y + c * .9, x + W * .8, y + c * .1] : [x + W * .8, y + c * .9, x + W * .2, y + c * .1];
+        const top = front ? [x + W * .8, y + c * .9, x + W * .2, y + c * .1] : [x + W * .2, y + c * .9, x + W * .8, y + c * .1];
+        return `<line x1="${back[0]}" y1="${back[1]}" x2="${back[2]}" y2="${back[3]}" stroke="${INK}" stroke-width="2"/>` +
+          `<line x1="${top[0]}" y1="${top[1]}" x2="${top[2]}" y2="${top[3]}" stroke="#fff" stroke-width="6"/><line x1="${top[0]}" y1="${top[1]}" x2="${top[2]}" y2="${top[3]}" stroke="${INK}" stroke-width="2"/>`;
+      }
+      default: return '';
+    }
+  }
+  function cellFill(t, cols) { return t === 'no' ? '#D9D6DE' : t === 'A' ? cols[0] : t === 'B' ? cols[1] : '#fff'; }
+  function chartSVG(ch, cols) {
+    const T = K.SL.T;
+    const reps = ch.noTile ? 1 : ch.repeatW <= 8 ? Math.max(1, Math.floor(16 / ch.repeatW)) : 1;
+    const edgeW = ch.edge ? ch.edge[0].reduce((a, t) => a + T[t].w, 0) : 0;
+    const cols_n = edgeW + reps * ch.repeatW, rows_n = ch.rows.length;
+    const c = Math.max(12, Math.min(22, Math.floor(420 / cols_n)));
+    const L = 26, R = 26, Tp = 6, B = 22;
+    const W = L + cols_n * c + R, H = Tp + rows_n * c + B;
+    let g = '';
+    ch.rows.forEach((row, i) => {
+      const y = Tp + (rows_n - 1 - i) * c;
+      const toks = [...(ch.edge ? ch.edge[i] : []), ...Array(reps).fill(row).flat()];
+      let x = L;
+      toks.forEach((t) => {
+        const w = T[t].w;
+        g += `<rect x="${x}" y="${y}" width="${c * w}" height="${c}" fill="${cellFill(t, cols)}" stroke="#B9B2C6" stroke-width=".8"/>`;
+        g += sym(t, x, y, c, w, cols);
+        x += c * w;
+      });
+      const n = i + 1, onLeft = ch.flat && n % 2 === 0;
+      g += `<text x="${onLeft ? L - 5 : L + cols_n * c + 5}" y="${y + c * .7}" font-size="10" text-anchor="${onLeft ? 'end' : 'start'}" fill="${INK}">${n}</text>`;
+    });
+    // repeat box: rightmost repeat (where you start reading)
+    const rx = L + edgeW * c + (reps - 1) * ch.repeatW * c;
+    g += `<rect x="${rx}" y="${Tp}" width="${ch.repeatW * c}" height="${rows_n * c}" fill="none" stroke="#D32F2F" stroke-width="2.2"/>`;
+    for (let k = 1; k <= ch.repeatW; k++) g += `<text x="${rx + (ch.repeatW - k) * c + c / 2}" y="${Tp + rows_n * c + 14}" font-size="9" text-anchor="middle" fill="#645B73">${k}</text>`;
+    return `<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="${esc(ch.title)}" font-family="Atkinson Hyperlegible, sans-serif">${g}</svg>`;
+  }
+  function keyCell(t, cols) {
+    const c = 18;
+    return `<svg width="${c}" height="${c}" viewBox="0 0 ${c} ${c}" aria-hidden="true"><rect x=".5" y=".5" width="${c - 1}" height="${c - 1}" fill="${cellFill(t, cols)}" stroke="#B9B2C6"/>${sym(t, 0, 0, c, 1, cols).replace(/stroke-width="6"/g, 'stroke-width="3"')}</svg>`;
+  }
+  function charts(p, sess) {
+    if (!p.charts || !p.charts.length) return '';
+    const cols = chartColours(p, sess);
+    const names = [p.colors[0] || 'main colour', p.colors[1] || 'contrast colour'];
+    return `<h3>Charts</h3><p class="small muted">Read charts from the bottom up. ${p.worked === 'round' ? 'Every round is read right to left.' : 'Read right-side rows (odd numbers, on the right) from right to left, and wrong-side rows (even numbers, on the left) from left to right.'} The red box is one repeat. Each chart is also written out below it.</p>` +
+      p.charts.map((ch) => `<figure class="chart">
+        <figcaption><b>${esc(ch.title)}</b></figcaption>
+        <div class="chart-wrap">${chartSVG(ch, cols)}</div>
+        <ul class="chart-key">${ch.legend.map((l) => `<li>${keyCell(l.t, cols)}<span>${esc(l.t === 'A' ? `Colour A (${names[0]})` : l.t === 'B' ? `Colour B (${names[1]})` : l.label)}</span></li>`).join('')}</ul>
+        <details open><summary>Chart written out</summary><ol class="chart-text">${ch.written.map((r) => `<li>${esc(r)}</li>`).join('')}</ol></details>
+      </figure>`).join('');
+  }
+
   function schematic(sc) {
     const lab = (v) => `${Math.round(v * 10) / 10}″ / ${K.cm(v)} cm`;
     const box = 220, pad = 34;

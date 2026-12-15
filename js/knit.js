@@ -19,20 +19,13 @@
     { id: 7, key: 'jumbo',       name: 'Jumbo',        aka: 'jumbo, roving',           range: '6 and fewer', sts: 6, rows: 8, mm: 15, us: '19', wpi: '1–4', skein: 40 },
   ];
 
-  // Stitch patterns. yarn = relative yarn use vs stockinette (rough, documented guess).
-  // mult/plus = stitch multiple for flat work; round = multiple in the round.
-  const STITCHES = {
-    stockinette: { name: 'Stockinette', yarn: 1.0,  mult: 1, plus: 0, round: 1, curls: true,
-      flat: ['Row 1 (RS): Knit.', 'Row 2 (WS): Purl.'], rnd: ['Every round: Knit.'] },
-    garter:      { name: 'Garter',      yarn: 1.08, mult: 1, plus: 0, round: 1, rowsFactor: 1.6,
-      flat: ['Every row: Knit.'], rnd: ['Round 1: Knit.', 'Round 2: Purl.'] },
-    seed:        { name: 'Seed (moss)', yarn: 1.08, mult: 2, plus: 1, round: 2,
-      flat: ['Every row: *K1, p1; rep from * to last st, k1.'], rnd: ['Round 1: *K1, p1; rep from * to end.', 'Round 2: *P1, k1; rep from * to end.'] },
-    rib1:        { name: '1x1 Rib',     yarn: 1.1,  mult: 2, plus: 1, round: 2, pullsIn: true,
-      flat: ['Row 1 (RS): *K1, p1; rep from * to last st, k1.', 'Row 2 (WS): *P1, k1; rep from * to last st, p1.'], rnd: ['Every round: *K1, p1; rep from * to end.'] },
-    rib2:        { name: '2x2 Rib',     yarn: 1.1,  mult: 4, plus: 2, round: 4, pullsIn: true,
-      flat: ['Row 1 (RS): *K2, p2; rep from * to last 2 sts, k2.', 'Row 2 (WS): *P2, k2; rep from * to last 2 sts, p2.'], rnd: ['Every round: *K2, p2; rep from * to end.'] },
-  };
+  // Stitch patterns come from the chart library (js/stitches.js): every stitch is a chart,
+  // and its written rows are generated from that chart.
+  const SL = root.KnitWitStitches || (typeof require !== 'undefined' ? require('./stitches.js') : null);
+  const STITCHES = {};
+  Object.keys(SL.LIB).forEach((k) => { STITCHES[k] = SL.asStitch(k); });
+  // One-line description of a stitch whose rounds are all the same (used for brims).
+  const everyRnd = (k) => STITCHES[k].rnd[0].replace(/^Round 1: /, '');
 
   // CYC abbreviations used by the generator.
   const ABBR = {
@@ -41,6 +34,9 @@
     yo: 'yarn over (1 st increased, makes a hole)', M1L: 'make 1 left: lift bar between sts from front, knit through back loop (1 st increased)',
     M1R: 'make 1 right: lift bar between sts from back, knit through front loop (1 st increased)', kfb: 'knit into front and back of same st (1 st increased)',
     pm: 'place marker', sm: 'slip marker', rep: 'repeat', rnd: 'round', RS: 'right side', WS: 'wrong side', st: 'stitch', sts: 'stitches',
+    C4F: 'cable 4 front (see chart key)', C4B: 'cable 4 back (see chart key)', C6F: 'slip 3 sts to cable needle, hold in front, k3, then k3 from cable needle', C6B: 'slip 3 sts to cable needle, hold in back, k3, then k3 from cable needle',
+    MB: 'make bobble: (k1, yo, k1, yo, k1) into 1 st, turn, p5, turn, k5, pass 4 sts over the first', k1tbl: 'knit 1 through the back loop (twisted)', p1tbl: 'purl 1 through the back loop', ssp: 'slip, slip, purl 2 together through back loops',
+    sl1yo: 'brioche slip: yarn to front, slip 1 purlwise, yarn goes over the needle', brk: 'brioche knit: knit the slipped st together with its yarn over', brp: 'brioche purl: purl the slipped st together with its yarn over', tbl: 'through the back loop', cdd: 'centred double decrease',
     BOR: 'beginning of round', DS: 'double stitch (German short row): slip the first st purlwise with yarn in front, pull the yarn up and over the needle so the st shows two legs', est: 'established', approx: 'approximately', dec: 'decrease', inc: 'increase',
   };
 
@@ -179,6 +175,23 @@
     return STITCHES[stKey].curls ? 'garter' : null;
   }
 
+  // Wrap pattern rows with b garter sts each side, separated by markers.
+  function frame(lines, b) {
+    return lines.map((r) => {
+      const m = r.match(/^((?:Row \d+ \((?:RS|WS)\)|Set-up row(?: \(WS\))?): )(.*?)\.?( \(.*\))?$/);
+      if (!m) return r;
+      let body = m[2].replace(/^(\*?\[?)([A-Z])([a-z0-9]*)(?=[\s,;\]]|$)/, (x, a, c, rest) => a + c.toLowerCase() + rest)
+        .replace(/^Knit\b/, 'knit').replace(/^Purl\b/, 'purl')
+        .replace(/^(knit|purl)( with colour [AB])?$/, '$1$2 to marker')
+        .replace(/ to end$/, ' to marker')
+        .replace(/ to last st, /, ' to 1 st before marker, ')
+        .replace(/ to last (\d+) sts, /, ' to $1 sts before marker, ')
+        .replace(/ every st$/, ' to marker');
+      return `${m[1]}K${b}, sm, ${body}, sm, k${b}.${m[3] || ''}`;
+    });
+  }
+  const lcm = (a, b) => { const gcd = (x, y) => (y ? gcd(y, x % y) : x); return a / gcd(a, b) * b; };
+
   function buildScarf(spec, g, w) {
     const size = spec.custom || SCARF_SIZES[spec.size] || SCARF_SIZES.standard;
     const st = STITCHES[spec.stitch] || STITCHES.garter;
@@ -191,7 +204,8 @@
     steps.push(`CO ${co} sts using a long-tail cast on.`);
     if (border) steps.push('Knit 6 rows (3 garter ridges) to make a border that won’t curl.');
     steps.push(`Work in ${st.name}${border ? ' with 4-st garter edges' : ''}:`);
-    const rowsText = border ? ['Row 1 (RS): Knit.', 'Row 2 (WS): K4, purl to last 4 sts, k4.'] : st.flat;
+    if (border) steps.push(`Set-up row (RS): K4, pm, knit to last 4 sts, pm, k4.`);
+    const rowsText = border ? (stKey === 'stockinette' ? ['Row 1 (RS): Knit.', 'Row 2 (WS): K4, purl to last 4 sts, k4.'] : frame(st.flat, 4)) : st.flat;
     rowsText.forEach((r) => steps.push('  ' + r));
     steps.push(`Repeat until scarf measures ${fmt(size.l - (border ? 1 : 0))} from CO edge (approx ${rowsTotal} rows).`);
     if (border) steps.push('Knit 6 rows.');
@@ -234,13 +248,9 @@
     const co = bodySts + 2 * bSts;
     const borderRows = even(borderIn * g.rows / 4 * 1.6);
     const panel = stKey === 'garter' ? [`Knit every row (the whole blanket is garter, so the border blends in).`] : [
-      `Set up: K${bSts}, pm, work ${st.name} over the next ${bodySts} sts, pm, k${bSts}.`,
-      `Keep the first and last ${bSts} sts in garter (knit every row) and the centre ${bodySts} sts in ${st.name}:`,
-      ...st.flat.map((r) => '  Centre panel — ' + r.replace(/^(Row \d \((RS|WS)\): |Every row: )(.*)$/, (m, a, b, body) => a + `K${bSts}, sm, ` + body
-        .replace(/to last st, (\w+)\./, 'to 1 st before marker, $1, sm, k' + bSts + '.')
-        .replace(/to last (\d) sts, (\w+)\./, 'to $1 sts before marker, $2, sm, k' + bSts + '.')
-        .replace(/^Knit\.$/, 'knit to marker, sm, k' + bSts + '.')
-        .replace(/^Purl\.$/, 'purl to marker, sm, k' + bSts + '.'))),
+      `Set up (RS): K${bSts}, pm, knit ${bodySts}, pm, k${bSts}.`,
+      `Keep the first and last ${bSts} sts in garter (knit every row) and work the centre ${bodySts} sts in ${st.name} from the chart:`,
+      ...frame(st.flat, bSts).map((r) => '  ' + r),
     ];
     const steps = [
       `Using a long circular needle (32 in / 80 cm or longer, worked flat), CO ${co} sts.`,
@@ -284,13 +294,15 @@
     const size = spec.custom || HAT_SIZES[spec.size] || HAT_SIZES.adultS;
     const head = size.head, height = (size.height || head * 0.4) + (spec.slouch ? 2 : 0);
     const finished = head * 0.9; // ~10% negative ease
-    const co = roundTo(finished * g.sts / 4, 8);
-    const sec = co / 8;
-    const brimStKey = spec.stitch === 'rib1' ? 'rib1' : 'rib2';
-    const rib = STITCHES[brimStKey];
-    const coRib = brimStKey === 'rib2' && co % 4 ? co + (4 - (co % 4)) : co; // keep multiple
     const bodyKey = spec.stitch in STITCHES ? spec.stitch : 'stockinette';
     const body = STITCHES[bodyKey];
+    const brimStKey = spec.stitch === 'rib1' || spec.stitch === 'twisted' ? spec.stitch : 'rib2';
+    const rib = STITCHES[brimStKey];
+    const L0 = lcm(rib.round, body.round), L8 = lcm(L0, 8);
+    const co = roundTo(finished * g.sts / 4, L8 <= 24 ? L8 : L0);
+    const co8 = co % 8 ? co - (co % 8) : co; // crown needs a multiple of 8
+    const sec = co8 / 8;
+    const coRib = co;
     const rpi = g.rows / 4;
     // crown: dec every other round until 4 sts/section remain, then every round
     const rounds = [];
@@ -307,7 +319,7 @@
     const bodyIn = Math.max(1, height - brim - crownIn);
     const steps = [];
     steps.push(`With 16 in (40 cm) circular needle, CO ${co} sts. Place BOR marker and join in the round without twisting.`);
-    steps.push(`Brim: ${rib.rnd[0].replace('Every round: ', '')} Work this for ${fmt(brim)}.`);
+    steps.push(`Brim: ${everyRnd(brimStKey)} Work this for ${fmt(brim)}.`);
     if (bodyKey !== brimStKey) {
       steps.push(`Body: Work in ${body.name}:`); body.rnd.forEach((r) => steps.push('  ' + r));
     } else {
@@ -315,6 +327,7 @@
     }
     steps.push(`Continue until hat measures ${fmt(brim + bodyIn)} from CO edge.`);
     const crown = [`Switch to double-pointed needles (or magic loop) when sts no longer fit the circular. Knit every non-decrease round.`];
+    if (co8 !== co) crown.push(`Prep round: Knit, working k2tog ${co - co8} times evenly spaced. (${co8} sts)`);
     crown.push(`Set-up: *K${sec}, pm; rep from * 8 times total (last marker is BOR).`);
     let n = 1;
     rounds.forEach((rd) => {
@@ -331,7 +344,8 @@
       sections: [{ h: 'Brim and body', steps }, { h: `Crown (${rounds.length} rounds, about ${fmt(crownIn)})`, steps: crown }],
       schematic: { kind: 'hat', w: finished, h: height, label: 'Hat', brim },
       notes: ['The hat is sized about 10% smaller than the head so it stays on (negative ease).',
-        ...(coRib !== co ? [`For 2x2 rib, the brim needs a multiple of 4: CO ${coRib} and k2tog ${coRib - co} time(s) evenly on the first body round.`] : [])],
+        ...(body.colours > 1 ? ['Work the crown in colour A only.'] : [])],
+      crownChart: SL.crownChart(sec, rounds.map((r) => !!r.dec)), worked: 'round',
     };
   }
 
@@ -340,7 +354,7 @@
     const wing = size.wing, depth = wing / 2;
     const rows = even(depth * g.rows / 4 * 1.25);
     const finalSts = 9 + 4 * (rows / 2);
-    const body = spec.stitch === 'stockinette' ? 'stockinette' : 'garter';
+    const body = spec.stitch === 'stockinette' || spec.stitch === 'eyelet' || spec.stitch === 'lace' ? (spec.stitch === 'lace' ? 'eyelet' : spec.stitch) : 'garter';
     const ws = body === 'garter' ? 'Knit.' : 'K3, purl to last 3 sts, k3.';
     const steps = [
       'Garter tab: CO 3 sts. Knit 6 rows.',
@@ -348,7 +362,8 @@
       'Set-up (WS): K3, p1, pm, p1 (centre st), pm, p1, k3.',
       'Row 1 (RS): K3, yo, knit to marker, yo, sm, k1, sm, yo, knit to last 3 sts, yo, k3. (4 sts increased)',
       `Row 2 (WS): ${ws}`,
-      `Repeat Rows 1–2 until the centre spine measures ${fmt(depth)} from the tab, about ${rows} rows (approx ${finalSts} sts).`,
+      ...(body === 'eyelet' ? ['Eyelet row (RS), work this in place of Row 1 every 6th row: K3, yo, *k2tog, yo; rep from * to 1 st before marker, k1, yo, sm, k1, sm, yo, k1, *yo, ssk; rep from * to last 3 sts, yo, k3. (4 sts increased, same as Row 1)'] : []),
+      `Repeat Rows 1–2${body === 'eyelet' ? ' (with an eyelet row every 6th row)' : ''} until the centre spine measures ${fmt(depth)} from the tab, about ${rows} rows (approx ${finalSts} sts).`,
       'Edging: Knit 4 rows, working the Row 1 increases on RS rows.',
       'BO very loosely: K2, *slip both sts back to left needle, k2tog tbl, k1; rep from * until 1 st remains. Fasten off.',
       'Block firmly, pinning the top edge straight and the point sharp.',
@@ -371,22 +386,69 @@
   Object.entries(PROJ.TYPES).forEach(([k, v]) => { TYPES[k] = { name: v.name, skill: v.skill, blurb: v.blurb }; BUILDERS[k] = v.build; });
 
   // spec: { type, weight, stitch, size, custom, fit, length, sleeve, gauge:{sts,rows}, skeinYds, colors[], fiber, idea }
+  // Types whose builders write the main fabric as stockinette; a chosen pattern stitch is layered on.
+  const OVERLAY = {
+    sweater: 'body and sleeves', vest: 'front and back', tank: 'front and back', dress: 'bodice and skirt', skirt: 'skirt',
+    mittens: 'hand (keep the thumb plain)', gloves: 'hand (keep the thumb and fingers plain)', socks: 'leg and the top of the foot (keep the heel, sole and toe plain)',
+    slippers: 'leg and the top of the foot (keep the heel, sole and toe plain)', tam: 'body below the crown', bag: 'sides',
+  };
+  const ROUND_TYPES = ['hat', 'cowl', 'mittens', 'gloves', 'socks', 'slippers', 'tam', 'skirt', 'dress', 'bag'];
+  function workedMode(type, spec, body) {
+    if (body.worked) return body.worked;
+    if (type === 'sweater') {
+      const SW = root.KnitWitSweater || require('./sweater.js');
+      const kind = SW.CONSTRUCTIONS[spec.construction] ? spec.construction : 'raglan';
+      const dir = SW.CONSTRUCTIONS[kind].dirs.includes(spec.direction) ? spec.direction : SW.CONSTRUCTIONS[kind].dirs[0];
+      return dir === 'bottom' && kind !== 'raglan' && kind !== 'yoke' ? 'flat' : 'round';
+    }
+    return ROUND_TYPES.includes(type) ? 'round' : 'flat';
+  }
+
+  // spec: { type, weight, stitch, size, custom, fit, length, sleeve, gauge:{sts,rows}, skeinYds, colors[], fiber, idea }
   function generate(spec) {
     const type = TYPES[spec.type] ? spec.type : 'scarf';
     const w = weightBy(spec.weight ?? 4);
-    const g = gaugeFor(w.id, spec.gauge);
+    const g0 = gaugeFor(w.id, spec.gauge);
+    const want = STITCHES[spec.stitch] ? spec.stitch : null;
+    const wantSt = want ? STITCHES[want] : null;
+    // Textured stitches change how many stitches fit in an inch. Builders get the pattern-stitch gauge.
+    const gf = wantSt ? wantSt.gaugeFactor || 1 : 1;
+    const g = gf === 1 ? g0 : { ...g0, sts: r1(g0.sts * gf), stockinette: g0.sts };
     const body = BUILDERS[type](spec, g, w);
-    const h = header(spec, g, w);
-    const yards = yardsForArea(body.area, g, body.stitchKey, 0.12);
+    const h = header(spec, g0, w);
+    const notes = [...(body.notes || [])];
+    let sections = body.sections;
+    const mode = workedMode(type, spec, body);
+    if (want && OVERLAY[type] && body.stitchKey !== want && want !== 'stockinette') {
+      const st = STITCHES[want];
+      body.stitchKey = want;
+      sections = [{ h: `Pattern stitch: ${st.name}`, steps: [
+        `Work the ${OVERLAY[type]} in ${st.name} from the chart below wherever the steps say stockinette or "knit". Ribbing, bands and edges stay as written.`,
+        ...(st.round > 1 ? [`One repeat is ${st.round} sts wide and ${SL.LIB[want].rows.length} ${mode === 'round' ? 'rounds' : 'rows'} tall. Centre a repeat on each piece and work leftover sts at the sides in stockinette.`,
+          'When increases or decreases change the count, work new sts into the pattern once there are enough for a full repeat; until then work them in stockinette.'] : [`Repeat these ${SL.LIB[want].rows.length} ${mode === 'round' ? 'rounds' : 'rows'} all the way up.`]),
+        ...st[mode === 'round' ? 'rnd' : 'flat'].map((r) => '  ' + r),
+      ] }, ...sections];
+    }
+    const finalKey = body.stitchKey;
+    const fst = STITCHES[finalKey] || STITCHES.stockinette;
+    if (gf !== 1) notes.push(`${fst.name} ${gf > 1 ? 'pulls in' : 'spreads out'}: the stitch counts use about ${g.sts} sts per 4 in (10 cm) in pattern, from ${g0.sts} in stockinette. Swatch in pattern and match that.`);
+    if (fst.colours > 1) notes.push(`You need two colours: A (main) and B (contrast). Split the yarn total about ${finalKey === 'stripes' ? '50/50' : '60/40'}.`);
+    if (fst.note) notes.push(fst.note);
+    if (fst.roundOnly && mode === 'flat') notes.push('Stranded colourwork worked flat means purling with two colours on WS rows. Keep floats loose, and read WS chart rows left to right.');
+    const yards = yardsForArea(body.area, g, finalKey, 0.12);
     const yarn = yarnSummary(yards, w.id, spec.skeinYds);
+    // Charts: the main stitch, plus shaping where the builder provides one.
+    const charts = [SL.chartFor(STITCHES[finalKey] ? finalKey : 'stockinette', mode)];
+    if (body.crownChart) charts.push(body.crownChart);
+    if (type === 'hat' && finalKey !== 'rib1' && finalKey !== 'rib2' && finalKey !== 'twisted') charts.splice(1, 0, { ...SL.chartFor(spec.stitch === 'twisted' ? 'twisted' : 'rib2', 'round'), title: 'Brim chart' });
     const used = new Set();
-    const allText = body.sections.flatMap((s) => s.steps).join(' ');
-    Object.keys(ABBR).forEach((k) => { if (new RegExp(`(^|[^A-Za-z])${k}([^A-Za-z]|$)`).test(allText)) used.add(k); });
+    const allText = sections.flatMap((s) => s.steps).join(' ') + ' ' + charts.flatMap((c) => c.written).join(' ');
+    Object.keys(ABBR).forEach((k) => { if (new RegExp(`(^|[^A-Za-z0-9])${k}([^A-Za-z0-9]|$)`).test(allText)) used.add(k); });
     return {
-      type, typeName: TYPES[type].name, skill: SKILL[body.skill ?? TYPES[type].skill],
+      type, typeName: TYPES[type].name, skill: SKILL[Math.max(body.skill ?? TYPES[type].skill, fst.level || 0)],
       weight: w, gauge: g, ...h, yarn,
-      stitchName: (STITCHES[body.stitchKey] || {}).name,
-      finished: body.finished, sections: body.sections, schematic: body.schematic, notes: body.notes || [],
+      stitchName: fst.name, stitchKey: finalKey, worked: mode,
+      finished: body.finished, sections, schematic: body.schematic, notes, charts,
       abbreviations: [...used].map((k) => ({ k, v: ABBR[k] })),
       colors: spec.colors || [], fiber: spec.fiber || '', idea: spec.idea || '', reference: spec.reference || null,
     };
@@ -412,17 +474,13 @@
     [4, ['worsted', 'aran', 'medium']], [3, ['dk', 'double knit', 'light worsted']], [2, ['sport']],
     [1, ['fingering', 'sock yarn', 'sock', '4 ply', '4-ply']], [0, ['lace weight', 'laceweight', 'cobweb']],
   ];
-  const STITCH_WORDS = [['rib2', ['2x2']], ['rib1', ['1x1']], ['rib2', ['rib', 'ribbed', 'ribbing']], ['seed', ['seed', 'moss']], ['garter', ['garter']], ['stockinette', ['stockinette', 'stocking stitch', 'smooth', 'plain']]];
+  const STITCH_WORDS = [['fairisle', ['fair isle', 'fairisle', 'colorwork', 'colourwork', 'stranded', 'nordic', 'snowflake', 'intarsia', 'norwegian']], ['cable', ['cable', 'cables', 'cabled', 'aran pattern', 'aran sweater', 'fisherman']], ['brioche', ['brioche']], ['bobble', ['bobble', 'bobbles', 'popcorn']], ['twisted', ['twisted', 'twisted rib', 'twisted stitch']], ['lace', ['lace', 'lacy', 'feather and fan', 'old shale']], ['eyelet', ['eyelet', 'eyelets']], ['stripes', ['stripe', 'stripes', 'striped']], ['rib2', ['2x2']], ['rib1', ['1x1']], ['rib2', ['rib', 'ribbed', 'ribbing']], ['seed', ['seed', 'moss']], ['garter', ['garter']], ['stockinette', ['stockinette', 'stocking stitch', 'smooth', 'plain']]];
   const COLOR_WORDS = ['red', 'orange', 'yellow', 'green', 'blue', 'purple', 'violet', 'lavender', 'lilac', 'plum', 'pink', 'magenta', 'brown', 'tan', 'beige', 'cream', 'ivory', 'white', 'black', 'grey', 'gray', 'charcoal', 'navy', 'teal', 'turquoise', 'mustard', 'rust', 'burgundy', 'maroon', 'olive', 'sage', 'mint', 'coral', 'gold', 'silver', 'oatmeal', 'rainbow', 'striped', 'stripes'];
   const FIBER_WORDS = ['merino', 'wool', 'cotton', 'acrylic', 'alpaca', 'mohair', 'cashmere', 'silk', 'linen', 'bamboo', 'superwash'];
   const SIZE_WORDS = [['baby', ['baby', 'newborn', 'infant']], ['toddler', ['toddler']], ['child', ['child', 'kid', 'kids', 'children', 'youth']], ['adultL', ['man', "men's", 'mens', 'husband', 'dad', 'father', 'boyfriend', 'brother', 'grandpa', 'large', 'xl', 'big']], ['adultS', ['woman', "women's", 'womens', 'wife', 'mom', 'mum', 'mother', 'girlfriend', 'sister', 'grandma', 'adult', 'teen']]];
 
   // Things people ask for that v1 can't make. We say so instead of silently substituting.
   const UNSUPPORTED = [
-    { words: ['cable', 'cables', 'cabled', 'aran pattern'], asked: 'cables', instead: 'the plain stitch you choose' },
-    { words: ['lace', 'lacy', 'eyelet'], asked: 'lace patterns', instead: 'the plain stitch you choose', unlessWeight: true },
-    { words: ['fair isle', 'colorwork', 'colourwork', 'stranded', 'intarsia', 'nordic', 'snowflake'], asked: 'colourwork', instead: 'a single-colour pattern' },
-    { words: ['brioche', 'twisted stitch', 'bobble', 'bobbles'], asked: 'that stitch', instead: 'the plain stitch you choose' },
     { words: ['crochet', 'crocheted', 'granny square', 'tunisian'], asked: 'crochet', instead: 'a knitted version (KnitWit writes knitting patterns)' },
   ];
 
@@ -467,6 +525,7 @@
     if (out.cardigan) out.found.push('cardigan');
     if (out.sleeve) out.found.push(out.sleeve === 'long' ? 'long sleeves' : out.sleeve === 'short' ? 'short sleeves' : '3/4 sleeves');
     const noYarnWords = text.replace(/sock (yarn|weight)|lace ?weight|lace yarn/g, ' ');
+    if (out.stitch === 'lace' && /lace ?weight|lace yarn/.test(text) && !/lace (pattern|stitch|shawl|scarf)|lacy/.test(text.replace(/lace ?weight|lace yarn/g, ''))) { delete out.stitch; out.found = out.found.filter((f) => f !== 'feather and fan lace'); }
     out.unsupported = UNSUPPORTED.filter((u) => u.words.some((wd) => has(noYarnWords, wd))).map((u) => ({ asked: u.asked, instead: u.instead }));
     return out;
   }
@@ -480,7 +539,7 @@
     } catch (e) { return null; }
   }
 
-  const api = { WEIGHTS, STITCHES, ABBR, SKILL, TYPES, HAT_SIZES, BLANKET_SIZES, SCARF_SIZES, COWL_SIZES, SHAWL_SIZES, SWEATER_SIZES, FITS, LENGTHS, SLEEVES,
+  const api = { WEIGHTS, STITCHES, SL, ABBR, SKILL, TYPES, HAT_SIZES, BLANKET_SIZES, SCARF_SIZES, COWL_SIZES, SHAWL_SIZES, SWEATER_SIZES, FITS, LENGTHS, SLEEVES,
     weightBy, weightForGauge, gaugeFor, stitchSpacing, yarnPerStitch, yardsForArea, calculate, generate, parseIdea, parseLink, fmt, cm };
   root.KnitWit = api;
   if (typeof module !== 'undefined') module.exports = api;

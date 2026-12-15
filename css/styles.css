@@ -136,7 +136,20 @@ summary { cursor: pointer; color: var(--purple); font-weight: 700; }
   .tabs a { padding: 8px 10px; font-size: .88rem; }
 }
 
+/* Charts */
+.chart { margin: 0 0 18px; padding: 12px; border: 1px solid var(--purple-line); border-radius: 12px; background: #fff; }
+.chart figcaption { margin-bottom: 8px; font-family: var(--head); }
+.chart-wrap { overflow-x: auto; }
+.chart-wrap svg { max-width: 100%; height: auto; }
+.chart-key { list-style: none; padding: 0; margin: 10px 0; display: grid; gap: 6px; font-size: .92rem; }
+.chart-key li { display: flex; gap: 8px; align-items: flex-start; }
+.chart-key svg { flex: none; margin-top: 2px; }
+.chart details summary { cursor: pointer; color: var(--purple); font-weight: 700; }
+.chart-text { margin: 6px 0 0; padding-left: 0; list-style: none; font-size: .95rem; }
+.chart-text li { padding: 3px 0; border-bottom: 1px dashed var(--purple-line); }
+
 @media print {
+  .chart { break-inside: avoid; }
   .topbar, .tabs, .composer, .chat, .foot, .no-print, .toast { display: none !important; }
   body { background: #fff; font-size: 12pt; }
   main { padding: 0; max-width: none; }
