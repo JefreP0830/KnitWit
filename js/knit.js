@@ -77,15 +77,7 @@
     shawl: { label: 'Full shawl', wing: 68 },
   };
   // Sweater: body chest measurements (CYC women/men ranges blended).
-  const SWEATER_SIZES = {
-    XS: { label: 'XS (chest 30–32 in)', chest: 31 },
-    S:  { label: 'S (chest 34–36 in)', chest: 35 },
-    M:  { label: 'M (chest 38–40 in)', chest: 39 },
-    L:  { label: 'L (chest 42–44 in)', chest: 43 },
-    XL: { label: 'XL (chest 46–48 in)', chest: 47 },
-    '2XL': { label: '2XL (chest 50–52 in)', chest: 51 },
-    '3XL': { label: '3XL (chest 54–56 in)', chest: 55 },
-  };
+  const SWEATER_SIZES = (root.KnitWitSweater || (typeof require !== 'undefined' ? require('./sweater.js') : {})).SIZES;
   const FITS = { fitted: { label: 'Fitted (+1 in)', ease: 1 }, classic: { label: 'Classic (+4 in)', ease: 4 }, relaxed: { label: 'Relaxed (+6 in)', ease: 6 }, oversized: { label: 'Oversized (+10 in)', ease: 10 } };
   const LENGTHS = { cropped: { label: 'Cropped', under: 10 }, hip: { label: 'Hip length', under: 14 }, tunic: { label: 'Tunic', under: 19 } };
   const SLEEVES = { long: { label: 'Long', len: 18 }, three: { label: '3/4', len: 12 }, short: { label: 'Short', len: 3 } };
@@ -369,115 +361,9 @@
     };
   }
 
-  function buildSweater(spec, g, w) {
-    const sz = SWEATER_SIZES[spec.size] || SWEATER_SIZES.M;
-    const chest = (spec.custom && spec.custom.chest) || sz.chest;
-    const ease = (FITS[spec.fit] || FITS.classic).ease;
-    const fc = chest + ease;
-    const spi = g.sts / 4, rpi = g.rows / 4;
-    const bodyHalf = even(fc / 2 * spi);
-    const u = even(Math.min(3.5, Math.max(1.5, fc * 0.05)) * spi); // underarm cast-on each side, grows with size
-    const upperArm = chest * 0.32 + Math.max(2, ease * 0.5);
-    const wrist = Math.max(7, chest * 0.2);
-    const neck = Math.min(22, 16 + chest * 0.1);
-    // Keep every section even so increases land evenly and rib works: N multiple of 4.
-    const N = roundTo(neck * spi, 4);
-    const s0 = even(N / 6);
-    const f0 = N / 2 - s0;
-    const F = bodyHalf - u;
-    const S = even(upperArm * spi) - u;
-    const needF = Math.max(0, Math.floor((F - f0) / 2));
-    const needS = Math.max(0, (S - s0) / 2);
-    const both = Math.min(needF, needS);
-    const bodyOnly = needF - both; const sleeveOnly = needS - both;
-    const front = f0 + 2 * needF; const sleeve = s0 + 2 * needS;
-    const incRounds = both + bodyOnly + sleeveOnly;
-    const yokeTarget = chest * 0.17 + 2.5;
-    // Larger sizes: work body-only increases every round so the yoke isn't too deep.
-    const fastBody = (incRounds * 2) / rpi > yokeTarget + 0.5 && bodyOnly > 0;
-    const yokeRounds = (both + sleeveOnly) * 2 + bodyOnly * (fastBody ? 1 : 2);
-    const yokeIn = yokeRounds / rpi;
-    const under = (LENGTHS[spec.length] || LENGTHS.hip).under;
-    const slvLen = (SLEEVES[spec.sleeve] || SLEEVES.long).len;
-    const bodySts = 2 * (front + u);
-    const sleeveSts = sleeve + u;
-    const cuffSts = Math.min(sleeveSts, even(wrist * spi)); // both even
-    const cuff = slvLen > 6 ? 2.5 : 1;
-    const decs = Math.max(0, (sleeveSts - cuffSts) / 2);
-    const slvRounds = Math.round((slvLen - cuff - 1) * rpi);
-    const every = decs ? Math.max(2, Math.floor(slvRounds / decs)) : 0;
-    const hem = 2;
-
-    const neckStyle = spec.neck === 'v' ? 'v' : 'crew';
-    const yoke = [];
-    let neckSection = null, finishing = [];
-    if (neckStyle === 'crew') {
-      yoke.push(
-        `With 16 in (40 cm) circular needle, CO ${N} sts. Join in the round without twisting; BOR is at the back left raglan.`,
-        'Neckband: *K1, p1; rep from * to end. Work for 1 in (2.5 cm).',
-        `Set-up round: K${f0} (back), pm, k${s0} (right sleeve), pm, k${f0} (front), pm, k${s0} (left sleeve). The BOR marker counts as the 4th marker.`,
-        'Raise the back neck with German short rows so the front sits lower than the back (this is what makes it a crew neck rather than a boat neck):',
-        '  Short row 1 (RS): Knit across the back and right sleeve, sm, k3 into the front, turn.',
-        '  Short row 2 (WS): Make a double stitch (DS), purl back across the right sleeve, back and left sleeve, sm, p3 into the front, turn.',
-        '  Short row 3 (RS): DS, knit to 3 sts past the previous turn (work the DS as one st), turn.',
-        '  Short row 4 (WS): DS, purl to 3 sts past the previous turn, turn.',
-        `  Work short rows 3–4 ${chest > 44 ? 'twice more' : 'once more'}. Then knit back to BOR, and knit one full round, working each DS as one st.`,
-        'Now start the raglan increases. (Rounds below are counted from here.)');
-    } else {
-      // V-neck: work flat from 2 front sts each side, increase at neck edges, join when fronts meet.
-      const vDepth = Math.min(9, chest * 0.1 + 3.5);
-      const n = Math.max(0, (f0 - 4) / 2);
-      const Rv = Math.round(vDepth * rpi / 2);
-      const nAlt = Math.max(0, Math.min(n, Rv - n));
-      const nEvery = n - nAlt;
-      const usedRS = nEvery + 2 * nAlt;
-      const edgeRows = Math.max(usedRS, Rv) * 2;
-      const pick = f0 + 2 * s0 + 2 * Math.round(edgeRows * 0.75) + 1;
-      yoke.push(
-        `With 32 in (80 cm) circular needle, CO ${N - f0 + 4} sts. Do not join; you will work back and forth until the V is finished.`,
-        `Set-up row (WS): P2 (front), pm, p${s0} (sleeve), pm, p${f0} (back), pm, p${s0} (sleeve), pm, p2 (front).`,
-        'While working flat, every increase “round” below is a RS row and every plain “round” is a WS row (purl it).',
-        `AT THE SAME TIME, shape the V on RS rows: K1, M1L at the start of the row and M1R, k1 at the end (2 neck sts increased).`,
-        `  ${nEvery ? `Work a neck increase on every RS row ${nEvery} times` : ''}${nEvery && nAlt ? ', then ' : ''}${nAlt ? `on every other RS row ${nAlt} times` : ''} (${n} neck increases in all).`,
-        ...(Rv > usedRS ? [`  Then work ${(Rv - usedRS) * 2} more rows without neck increases so the V reaches ${fmt(vDepth)} deep.`] : []),
-        `  When the V is ${fmt(vDepth)} deep, at the end of a RS row, join to work in the round. The two fronts now meet at centre front; place BOR at the back left raglan as you pass it.`,
-        'Continue the raglan increases in the round as below until the counts match.');
-      neckSection = { h: 'V-neck band', steps: [
-        `With 16 in (40 cm) circular needle and RS facing, pick up and knit around the neck starting at the back: about ${pick} sts (1 per st across back and sleeves, about 3 for every 4 rows down each side of the V, and 1 at the point). Place a marker on the point st.`,
-        'Round 1: Work 1x1 rib to 1 st before the point st, then: slip 2 together knitwise, k1, pass 2 slipped sts over (centre double decrease), rib to end.',
-        'Repeat Round 1 for 1 in (2.5 cm), keeping the rib lined up on each side of the point.',
-        'BO loosely in rib, working the centre decrease once more as you go.'] };
-    }
-    if (both) yoke.push(`Increase round (body + sleeves): At each of the 4 raglan markers: knit to 1 st before marker, M1R, k1, sm, k1, M1L. Knit any remaining sts. (8 sts increased)`, `Next round: Knit.`, `Repeat these 2 rounds ${both} times total. (${N + 8 * both} sts)`);
-    if (bodyOnly) yoke.push(`Body-only increase round: At each marker, work only the increase on the back or front side (skip the one on the sleeve side). (4 sts increased)`,
-      ...(fastBody ? [`Work this round ${bodyOnly} times in a row (every round).`] : ['Next round: Knit.', `Repeat these 2 rounds ${bodyOnly} times total.`]));
-    if (sleeveOnly) yoke.push(`Sleeve-only increase round: At each marker, work only the increase on the sleeve side. (4 sts increased)`, 'Next round: Knit.', `Repeat these 2 rounds ${sleeveOnly} times total.`);
-    yoke.push(`You now have ${front} sts each for back and front and ${sleeve} sts for each sleeve (${2 * front + 2 * sleeve} sts).`);
-    if (yokeIn < yokeTarget - 0.5) yoke.push(`Knit even until yoke measures ${fmt(yokeTarget)} from the back-neck cast-on${neckStyle === 'crew' ? ' (below the neckband)' : ''}.`);
-    else yoke.push(`Yoke should measure about ${fmt(yokeIn)} from the back neck.${yokeIn > yokeTarget + 1.5 ? ' That is deeper than typical for this size; a looser gauge or smaller ease will shorten it.' : ''}`);
-
-    const bodyS = [
-      `Divide: Knit the back ${front} sts, place the next ${sleeve} sleeve sts on waste yarn, CO ${u} sts for the underarm, knit the front ${front} sts, place the last ${sleeve} sleeve sts on waste yarn, CO ${u} sts. (${bodySts} body sts)`,
-      `Knit every round until body measures ${fmt(under - hem)} from the underarm.`,
-      `Hem: Work 1x1 rib for ${fmt(hem)}. BO loosely in rib.`,
-    ];
-    const sleeveS = [
-      `Place ${sleeve} held sts on double-pointed needles or a short circular. Starting at the centre of the underarm, pick up and knit ${u / 2} sts, knit the held sts, pick up and knit ${u / 2} sts. (${sleeveSts} sts) Join and pm for BOR.`,
-      'Knit 1 in (2.5 cm).',
-    ];
-    if (decs) sleeveS.push(`Decrease round: K1, k2tog, knit to last 3 sts, ssk, k1. (2 sts decreased)`, `Work a decrease round every ${every} rounds ${decs} times total. (${cuffSts} sts)`);
-    sleeveS.push(`Knit even until sleeve measures ${fmt(slvLen - cuff)} from the underarm.`, `Cuff: Work 1x1 rib for ${fmt(cuff)}. BO loosely in rib.`, 'Repeat for the second sleeve.');
-
-    return {
-      finished: `${neckStyle === 'v' ? 'V-neck' : 'Crew-neck'} pullover. Chest ${fmt(bodySts / spi)} (for a ${fmt(chest)} chest, ${ease} in ease). Length ${fmt(under + yokeTarget + 1)} from back neck.`,
-      area: (bodySts / spi) * (under + Math.max(yokeIn, yokeTarget)) + 2 * (sleeveSts / spi) * slvLen * 0.85,
-      stitchKey: 'stockinette',
-      sections: [{ h: `Yoke (top-down raglan, ${neckStyle === 'v' ? 'V-neck' : 'crew neck'})`, steps: yoke }, { h: 'Body', steps: bodyS }, { h: 'Sleeves (make 2)', steps: sleeveS }, ...(neckSection ? [neckSection] : []), { h: 'Finishing', steps: ['Close any underarm gaps with the tail. Weave in ends. Wet block to measurements.'] }],
-      schematic: { kind: 'sweater', w: bodySts / spi, h: under, yoke: Math.max(yokeIn, yokeTarget), sleeve: slvLen, neck: neckStyle, vDepth: Math.min(9, chest * 0.1 + 3.5), label: 'Sweater' },
-      notes: ['Arm, wrist and neck sizes come from typical proportions for this chest size, not your own measurements. Check them before you start.',
-        'Try it on as you go: top-down lets you check yoke depth and length before committing.',
-        'This is a top-down raglan. Other constructions (saddle shoulder, set-in sleeve, drop shoulder) aren’t available yet.'],
-    };
+  function buildSweater(spec, g) {
+    const SW = root.KnitWitSweater || (typeof require !== 'undefined' ? require('./sweater.js') : null);
+    return SW.build(spec, g);
   }
 
   const BUILDERS = { scarf: buildScarf, washcloth: buildWashcloth, blanket: buildBlanket, cowl: buildCowl, hat: buildHat, shawl: buildShawl, sweater: buildSweater };
@@ -495,7 +381,7 @@
     const allText = body.sections.flatMap((s) => s.steps).join(' ');
     Object.keys(ABBR).forEach((k) => { if (new RegExp(`(^|[^A-Za-z])${k}([^A-Za-z]|$)`).test(allText)) used.add(k); });
     return {
-      type, typeName: TYPES[type].name, skill: SKILL[TYPES[type].skill],
+      type, typeName: TYPES[type].name, skill: SKILL[body.skill ?? TYPES[type].skill],
       weight: w, gauge: g, ...h, yarn,
       stitchName: (STITCHES[body.stitchKey] || {}).name,
       finished: body.finished, sections: body.sections, schematic: body.schematic, notes: body.notes || [],
@@ -512,7 +398,7 @@
     blanket: ['blanket', 'afghan', 'throw', 'baby blanket', 'quilt', 'lovey'],
     washcloth: ['washcloth', 'dishcloth', 'dish cloth', 'facecloth', 'cloth', 'potholder'],
     shawl: ['shawl', 'wrap', 'shawlette', 'kerchief', 'stole'],
-    sweater: ['sweater', 'jumper', 'pullover', 'raglan', 'jersey', 'cardigan'],
+    sweater: ['sweater', 'jumper', 'pullover', 'raglan', 'jersey', 'cardigan', 'cardi', 'hoodie', 'top', 'jacket'],
   };
   const WEIGHT_WORDS = [
     [7, ['jumbo', 'arm knit']], [6, ['super bulky', 'super chunky', 'roving']], [5, ['bulky', 'chunky']],
@@ -526,12 +412,6 @@
 
   // Things people ask for that v1 can't make. We say so instead of silently substituting.
   const UNSUPPORTED = [
-    { words: ['saddle shoulder', 'saddle'], asked: 'saddle shoulders', instead: 'a top-down raglan (diagonal seam lines from neck to underarm)' },
-    { words: ['set in sleeve', 'set in', 'drop shoulder', 'drop sleeve'], asked: 'that sleeve construction', instead: 'a top-down raglan' },
-    { words: ['bottom up', 'seamed', 'in pieces'], asked: 'bottom-up / seamed construction', instead: 'a seamless top-down pattern' },
-    { words: ['circular yoke', 'yoke sweater', 'icelandic', 'lopapeysa'], asked: 'a circular yoke', instead: 'a raglan yoke' },
-    { words: ['cardigan', 'button band', 'zip'], asked: 'a cardigan', instead: 'a pullover' },
-    { words: ['boat neck', 'boatneck', 'turtleneck', 'turtle neck', 'mock neck', 'cowl neck', 'funnel neck', 'scoop neck', 'collar', 'hood', 'hoodie'], asked: 'that neckline', instead: 'a crew neck or V-neck (you can pick)' },
     { words: ['cable', 'cables', 'cabled', 'aran pattern'], asked: 'cables', instead: 'the plain stitch you choose' },
     { words: ['lace', 'lacy', 'eyelet'], asked: 'lace patterns', instead: 'the plain stitch you choose', unlessWeight: true },
     { words: ['fair isle', 'colorwork', 'colourwork', 'stranded', 'intarsia', 'nordic', 'snowflake'], asked: 'colourwork', instead: 'a single-colour pattern' },
@@ -555,14 +435,25 @@
     if (out.fiber) out.found.push(out.fiber);
     for (const [k, words] of SIZE_WORDS) if (words.some((wd) => has(text, wd))) { out.sizeHint = k; out.found.push(k === 'adultL' ? 'larger adult size' : k === 'adultS' ? 'adult size' : k); break; }
     if (has(text, 'slouchy') || has(text, 'slouch')) out.slouch = true;
-    if (/\bv ?neck|\bvneck/.test(text)) out.neck = 'v';
-    else if (/\b(crew|round) ?neck/.test(text)) out.neck = 'crew';
+    const NECKW = [['v', /\bv ?neck|\bvneck/], ['turtle', /turtle ?neck|roll ?neck|polo neck/], ['mock', /mock ?neck|funnel/], ['cowl', /cowl ?neck/], ['boat', /boat ?neck|bateau/],
+      ['scoop', /scoop/], ['hood', /\bhood|hoodie/], ['collar', /collar|polo\b/], ['crew', /(crew|round) ?neck/]];
+    for (const [k, re] of NECKW) if (re.test(text)) { out.neck = k; break; }
+    const CONW = [['saddle', /saddle/], ['moddrop', /modified drop/], ['drop', /drop ?(shoulder|sleeve)/], ['setin', /set ?in/], ['yoke', /yoke|icelandic|lopapeysa|nordic yoke/], ['raglan', /raglan/]];
+    for (const [k, re] of CONW) if (re.test(text)) { out.construction = k; break; }
+    if (/top ?down/.test(text)) out.direction = 'top';
+    else if (/bottom ?up|seamed|in pieces|flat pieces/.test(text)) out.direction = 'bottom';
+    if (/cardigan|cardi\b|button|zip/.test(text)) { out.cardigan = true; if (!out.type) out.type = 'sweater'; }
+    else if (/pullover|jumper/.test(text)) out.cardigan = false;
+    if ((out.neck || out.construction) && !out.type) { out.type = 'sweater'; out.found.unshift('sweater'); }
     if (/long ?sleeve/.test(text)) out.sleeve = 'long';
     else if (/short ?sleeve/.test(text)) out.sleeve = 'short';
     else if (/3 4 sleeve|three quarter|elbow/.test(text)) out.sleeve = 'three';
     if (has(text, 'cropped') || has(text, 'crop')) out.length = 'cropped';
     else if (has(text, 'tunic')) out.length = 'tunic';
-    if (out.neck) out.found.push(out.neck === 'v' ? 'V-neck' : 'crew neck');
+    if (out.neck) out.found.push(((root.KnitWitSweater || {}).NECKS || {})[out.neck] || out.neck);
+    if (out.construction) out.found.push(((root.KnitWitSweater || {}).CONSTRUCTIONS || {})[out.construction]?.label.toLowerCase() || out.construction);
+    if (out.direction) out.found.push(out.direction === 'top' ? 'top-down' : 'bottom-up');
+    if (out.cardigan) out.found.push('cardigan');
     if (out.sleeve) out.found.push(out.sleeve === 'long' ? 'long sleeves' : out.sleeve === 'short' ? 'short sleeves' : '3/4 sleeves');
     const noYarnWords = text.replace(/sock (yarn|weight)|lace ?weight|lace yarn/g, ' ');
     out.unsupported = UNSUPPORTED.filter((u) => u.words.some((wd) => has(noYarnWords, wd))).map((u) => ({ asked: u.asked, instead: u.instead }));

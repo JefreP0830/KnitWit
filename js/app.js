@@ -114,7 +114,8 @@
       else if (t === 'scarf' && p.sizeHint === 'child') s.size = 'child';
     }
     if (p.cardiganAsked) S.cardigan = true;
-    ['neck', 'sleeve', 'length'].forEach((k) => { if (p[k] && !s[k]) s[k] = p[k]; });
+    ['neck', 'sleeve', 'length', 'construction', 'direction'].forEach((k) => { if (p[k] && !s[k]) s[k] = p[k]; });
+    if (p.cardigan != null && s.cardigan == null) s.cardigan = p.cardigan;
     if (p.unsupported) S.unsupported = [...(S.unsupported || []), ...p.unsupported.filter((u) => !(S.unsupported || []).some((x) => x.asked === u.asked))];
   }
 
@@ -176,11 +177,15 @@
     const s = S.spec;
     const q = [];
     q.push({ key: 'type', ask: 'What are you making?', opts: typeOpts });
-    if (s.type && s.type !== 'washcloth') q.push({ key: 'size', ask: s.type === 'sweater' ? 'What size? Use the chest measurement of the person who will wear it.' : 'What size?',
+    if (s.type && s.type !== 'washcloth') q.push({ key: 'size', ask: s.type === 'sweater' ? 'What size? Pick by the chest measurement of the person who will wear it (sizes run from a 2-year-old to adult 3XL).' : 'What size?',
       opts: () => [...Object.entries(sizeSets[s.type]).map(([k, v]) => ({ label: v.label, sub: sizeSub(s.type, v), value: k })), { label: 'Custom measurements', value: '__custom' }] });
     if (s.type === 'washcloth') q.push({ key: 'size', ask: 'How big?', opts: () => [{ label: 'Washcloth', sub: '8 in / 20 cm square', value: 'std' }, { label: 'Dishcloth', sub: '9 in / 23 cm square', value: 'dish', custom: { w: 9 } }, { label: 'Custom measurements', value: '__custom' }] });
     if (s.type === 'sweater') {
-      q.push({ key: 'neck', ask: 'Which neckline?', opts: () => [{ label: 'Crew neck', sub: 'Round, sits at the base of the neck', value: 'crew' }, { label: 'V-neck', sub: 'Point at centre front', value: 'v' }] });
+      const SW = window.KnitWitSweater;
+      q.push({ key: 'construction', ask: 'How should the shoulders be built?', opts: () => Object.entries(SW.CONSTRUCTIONS).map(([k, v]) => ({ label: v.label, sub: v.sub, value: k })) });
+      if (s.construction && SW.CONSTRUCTIONS[s.construction].dirs.length > 1) q.push({ key: 'direction', ask: 'Which direction do you want to knit?', opts: () => [{ label: 'Top-down', sub: 'Seamless; try it on as you go', value: 'top' }, { label: 'Bottom-up', sub: s.construction === 'raglan' || s.construction === 'yoke' ? 'In the round, joined at the yoke' : 'In pieces, then seamed', value: 'bottom' }] });
+      q.push({ key: 'cardigan', ask: 'Pullover or cardigan?', opts: () => [{ label: 'Pullover', value: false }, { label: 'Cardigan', sub: 'Open front with button bands', value: true }] });
+      q.push({ key: 'neck', ask: 'Which neckline?', opts: () => Object.entries(SW.NECKS).map(([k, v]) => ({ label: v, value: k })) });
       q.push({ key: 'fit', ask: 'How should it fit? (Ease is extra room added to the chest.)', opts: () => Object.entries(K.FITS).map(([k, v]) => ({ label: v.label, value: k })) });
       q.push({ key: 'length', ask: 'Body length?', opts: () => Object.entries(K.LENGTHS).map(([k, v]) => ({ label: v.label, sub: `${v.under} in / ${K.cm(v.under)} cm from underarm`, value: k })) });
       q.push({ key: 'sleeve', ask: 'Sleeve length?', opts: () => Object.entries(K.SLEEVES).map(([k, v]) => ({ label: v.label, value: k })) });
@@ -436,7 +441,8 @@
     if (sc.kind === 'sweater') {
       // Flat-lay pullover: body rectangle, raglan lines neck→underarm, sleeves angled down 55°.
       const bw = sc.w / 2, bh = sc.h, yk = sc.yoke, sl = sc.sleeve;
-      const neckW = Math.max(6, bw * 0.34), cuffW = Math.max(3.5, bw * 0.17);
+      const neckW = sc.neck === 'boat' ? bw * 0.55 : Math.max(6, bw * 0.34), cuffW = Math.max(3.5, bw * 0.17);
+      const dropped = sc.construction === 'drop' || sc.construction === 'moddrop';
       const th = 55 * Math.PI / 180, d = [Math.cos(th), Math.sin(th)];
       const side = (sgn) => {
         const N = [sgn * neckW / 2, 0], U = [sgn * bw / 2, yk];
@@ -446,11 +452,11 @@
         const perp = [dir[1] * sgn, -dir[0] * sgn];
         const C2 = [C1[0] + perp[0] * cuffW, C1[1] + perp[1] * cuffW];
         // shoulder point: where the sleeve top meets the yoke, along the line from N outward
-        const S = [sgn * (neckW / 2 + (bw / 2 - neckW / 2) * 0.55), yk * 0.15];
+        const S = dropped ? [sgn * bw / 2, yk * 0.08] : [sgn * (neckW / 2 + (bw / 2 - neckW / 2) * 0.55), yk * 0.15];
         return { N, U, C1, C2, S };
       };
       const L = side(-1), R = side(1);
-      const vy = sc.neck === 'v' ? Math.min(yk + bh * 0.3, sc.vDepth) : Math.min(3, yk * 0.3);
+      const vy = sc.neck === 'v' ? Math.min(yk + bh * 0.3, sc.vDepth) : sc.neck === 'boat' ? 0.8 : sc.neck === 'scoop' ? Math.min(5, yk * 0.5) : Math.min(3, yk * 0.3);
       const pts = [L.N, L.S, L.C2, L.C1, L.U, [-bw / 2, yk + bh], [bw / 2, yk + bh], R.U, R.C1, R.C2, R.S, R.N];
       const xs = pts.map((q) => q[0]), ys = pts.map((q) => q[1]);
       const minX = Math.min(...xs), maxX = Math.max(...xs), maxY = Math.max(...ys);
@@ -460,9 +466,34 @@
       const neckPath = sc.neck === 'v' ? `L${(0 - minX) * k + 15} ${necky}` : `Q${(0 - minX) * k + 15} ${necky + vy * k * 0.6} ${P(L.N)}`;
       const outline = `M${P(L.N)} L${P(L.S)} L${P(L.C2)} L${P(L.C1)} L${P(L.U)} L${P([-bw / 2, yk + bh])} L${P([bw / 2, yk + bh])} L${P(R.U)} L${P(R.C1)} L${P(R.C2)} L${P(R.S)} L${P(R.N)} ${neckPath} Z`;
       const H = maxY * k + 12;
-      return `<svg viewBox="0 0 ${(maxX - minX) * k + 30} ${H + 44}"><path d="${outline}" ${fill} stroke-linejoin="round"/>
-        <line x1="${(L.N[0] - minX) * k + 15}" y1="12" x2="${(L.U[0] - minX) * k + 15}" y2="${L.U[1] * k + 12}" stroke="#B9A5E6" stroke-dasharray="4 3"/>
-        <line x1="${(R.N[0] - minX) * k + 15}" y1="12" x2="${(R.U[0] - minX) * k + 15}" y2="${R.U[1] * k + 12}" stroke="#B9A5E6" stroke-dasharray="4 3"/>
+      const X = (q) => (q[0] - minX) * k + 15, Y = (q) => q[1] * k + 12;
+      const dash = 'stroke="#B9A5E6" stroke-width="1.5" stroke-dasharray="4 3" fill="none"';
+      const c = sc.construction || 'raglan';
+      let guides = '';
+      for (const sd of [L, R]) {
+        if (c === 'raglan') guides += `<line x1="${X(sd.N)}" y1="${Y(sd.N)}" x2="${X(sd.U)}" y2="${Y(sd.U)}" ${dash}/>`;
+        else if (c === 'yoke') { /* drawn once below */ }
+        else {
+          const sx = sd.S[0] * 0.98, SP = [sx, sd.S[1]];
+          if (c === 'saddle') {
+            const off = 0.9 * Math.sign(sd.S[0]);
+            guides += `<polyline points="${X(sd.N)},${Y(sd.N)} ${X(SP)},${Y(SP)}" ${dash}/><polyline points="${X([sd.N[0], sd.N[1] + 1.6])},${Y([0, 1.6])} ${X([SP[0] + off * 0, SP[1] + 1.6])},${Y([0, SP[1] + 1.6])}" ${dash}/>`;
+          } else guides += `<line x1="${X(sd.N)}" y1="${Y(sd.N)}" x2="${X(SP)}" y2="${Y(SP)}" ${dash}/>`;
+          const top = c === 'saddle' ? [SP[0], SP[1] + 1.6] : SP;
+          if (c === 'setin' || c === 'saddle') guides += `<path d="M${X(top)} ${Y(top)} Q${X([sd.U[0] * 1.02, (top[1] + sd.U[1]) * 0.6])} ${Y([0, (top[1] + sd.U[1]) * 0.6])} ${X(sd.U)} ${Y(sd.U)}" ${dash}/>`;
+          else guides += `<polyline points="${X(top)},${Y(top)} ${X([sd.U[0], top[1] + (sd.U[1] - top[1]) * (c === 'moddrop' ? 0.75 : 0.5)])},${Y([0, top[1] + (sd.U[1] - top[1]) * (c === 'moddrop' ? 0.75 : 0.5)])} ${X(sd.U)},${Y(sd.U)}" ${dash}/>`;
+        }
+      }
+      if (c === 'yoke') guides += `<path d="M${X(L.U)} ${Y(L.U)} Q${X([0, yk * 1.15])} ${Y([0, yk * 1.15])} ${X(R.U)} ${Y(R.U)}" ${dash}/>`;
+      if (sc.cardigan) {
+        const top = sc.neck === 'v' ? vy : vy * 0.8, bot = yk + bh;
+        guides += `<line x1="${X([0, 0])}" y1="${Y([0, top])}" x2="${X([0, 0])}" y2="${Y([0, bot])}" stroke="#6D28D9" stroke-width="1.5"/>`;
+        for (let i = 0; i < 5; i++) { const yy = top + (bot - top) * (0.1 + i * 0.2); guides += `<circle cx="${X([-0.8, 0])}" cy="${Y([0, yy])}" r="2.2" fill="#6D28D9"/>`; }
+      }
+      if (sc.neck === 'hood') guides += `<path d="M${X(L.N)} ${Y(L.N)} Q${X([0, -yk * 0.9])} ${Y([0, -yk * 0.9])} ${X(R.N)} ${Y(R.N)}" fill="#EFE8FB" stroke="#6D28D9" stroke-width="2"/>`;
+      if (['mock', 'turtle', 'cowl'].includes(sc.neck)) { const hh = sc.neck === 'mock' ? 1.2 : 2.6; guides += `<rect x="${X(L.N)}" y="${Y([0, -hh])}" width="${X(R.N) - X(L.N)}" height="${hh * k}" rx="3" fill="#EFE8FB" stroke="#6D28D9" stroke-width="2"/>`; }
+      const topPad = sc.neck === 'hood' ? yk * 0.9 * k : ['mock', 'turtle', 'cowl'].includes(sc.neck) ? 2.8 * k : 0;
+      return `<svg viewBox="0 ${-topPad} ${(maxX - minX) * k + 30} ${H + 44 + topPad}"><path d="${outline}" ${fill} stroke-linejoin="round"/>${guides}
         ${txt((0 - minX) * k + 15, H + 16, 'chest ' + lab(sc.w))}${txt((0 - minX) * k + 15, H + 32, 'underarm to hem ' + lab(sc.h))}</svg>`;
     }
     return '';
